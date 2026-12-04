@@ -38,7 +38,7 @@ COMMON=(--noconfirm --windowed
         --osx-bundle-identifier com.magicmoirestudio.app
         --icon icon.icns
         --add-data "index.html:."
-        --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend
+        --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets
         --collect-all syphon --collect-all moderngl --collect-all glcontext
         --exclude-module tkinter --exclude-module matplotlib
         --exclude-module scipy --exclude-module pandas)

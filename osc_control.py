@@ -27,6 +27,10 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/png                 save the current frame as a PNG
     /moire/cancel              cancel the render
     /moire/reset               reset both layers and blend mode
+    /moire/preset/recall s|i [s] [s]  look preset by name or index; target a | b | both; source a | b
+    /moire/preset/save   s     save the current look under this name
+    /moire/output/recall s|i   output preset (size, fps, codec, duration) by name or index
+    /moire/output/save   s     save the current output settings under this name
 """
 import socket
 import struct
@@ -36,6 +40,7 @@ from collections import deque
 
 from app_state import CHOICES, RANGES
 from blend import mode_name, parse_color
+from presets import MissingPreset
 
 ADDRESS_HELP = [l.strip() for l in __doc__.splitlines() if l.strip().startswith("/moire")]
 
@@ -126,8 +131,9 @@ def _truthy(arg, current):
 
 
 class OscControl:
-    def __init__(self, store, patterns, actions):
+    def __init__(self, store, patterns, actions, presets=None):
         self.store = store
+        self.presets = presets
         self.pattern_keys = list(patterns)
         self.actions = actions               # {"render": fn, "cancel": fn}
         self.log = deque(maxlen=12)
@@ -181,6 +187,30 @@ class OscControl:
             except Exception as e:  # malformed packet
                 self.log.appendleft({"t": time.strftime("%H:%M:%S"), "from": sender[0],
                                      "msg": f"bad packet: {e}", "ok": False})
+
+    def _preset(self, kind, action, args):
+        name = args[0]
+        if action == "save":
+            self.presets.save(kind, str(name), self.store.snapshot()["state"])
+            return True
+        if action != "recall":
+            return False
+        if not isinstance(name, str):                 # an index into the list
+            names = self.presets.names(kind)
+            i = int(name)
+            if not 0 <= i < len(names):
+                return False
+            name = names[i]
+        target = str(args[1]).lower() if len(args) > 1 else "both"
+        source = str(args[2]).lower() if len(args) > 2 else None
+        if target not in ("a", "b", "both") or source not in (None, "a", "b"):
+            return False
+        try:
+            patch = self.presets.recall(kind, name, target, source)
+        except MissingPreset:
+            return False
+        self.store.apply(patch, "osc")
+        return True
 
     # -------------------------------------------------------------- dispatch
     def handle(self, addr, args):
@@ -243,6 +273,8 @@ class OscControl:
             apply({"layers": {i: {key: v}}}); return True
 
         head = parts[0] if parts else ""
+        if head in ("preset", "output") and len(parts) == 2 and self.presets and arg is not None:
+            return self._preset("look" if head == "preset" else "output", parts[1], args)
         if head in ("mode", "background") and len(parts) == 1:
             c = _choice(head, arg)
             if c is None:

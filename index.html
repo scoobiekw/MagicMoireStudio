@@ -45,6 +45,8 @@
   .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
   hr { border:0; border-top:1px solid var(--line); margin:14px 0; }
   details { margin-top:8px; }
+  .presetList { width:100%; }
+  .dim { color:var(--dim); white-space:nowrap; }
   summary { cursor:pointer; color:var(--dim); }
   .oscLog { font:11px/1.45 ui-monospace, Consolas, monospace; max-height:110px; overflow:auto; }
   .oscLog .bad { color:#ff7a7a; }
@@ -109,6 +111,38 @@
     </div>
     <div class="bar"><div id="progress"></div></div>
     <div class="status" id="status"></div>
+
+    <hr>
+    <h2>Presets</h2>
+    <label>Look (layers, colours, blend, background)</label>
+    <select id="lookList" size="5" class="presetList"></select>
+    <div class="row" style="margin-top:6px">
+      <span class="dim">Recall into</span>
+      <button data-recall="a">A</button><button data-recall="b">B</button><button data-recall="both" class="primary">Both</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <span class="dim">using the preset's</span>
+      <select id="recallSource" title="Which layer of the preset to use when recalling into A or B">
+        <option value="">same layer</option><option value="a">Layer A</option><option value="b">Layer B</option>
+      </select>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <input type="text" id="lookName" placeholder="Name" style="flex:1;min-width:0">
+      <button id="lookSave">Save look</button><button id="lookDelete" title="Delete the selected look">Delete</button>
+    </div>
+    <label>Output (size, FPS, codec, duration)</label>
+    <select id="outputList" size="3" class="presetList"></select>
+    <div class="row" style="margin-top:6px"><button id="outputRecall" class="primary">Recall output settings</button></div>
+    <div class="row" style="margin-top:6px">
+      <input type="text" id="outputName" placeholder="Name" style="flex:1;min-width:0">
+      <button id="outputSave">Save output</button><button id="outputDelete">Delete</button>
+    </div>
+    <div class="btns">
+      <a href="/api/presets/export" download><button type="button">Export presets…</button></a>
+      <button id="importBtn">Import presets…</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    </div>
+    <div class="status" id="presetStatus"></div>
 
     <hr>
     <h2><span class="backendName">Spout</span> output (live)</h2>
@@ -427,6 +461,60 @@ for (const id of GLOBALS) $(id).addEventListener("change", () => { scheduleLoop(
 $("spoutOn").onchange = () => { pushState(); setTimeout(pollLive, 300); };
 $("spoutName").onchange = () => pushState();
 $("spoutFlip").onchange = () => pushState();
+// ---------------------------------------------------------------- presets
+function presetMsg(m, err) { $("presetStatus").textContent = m || ""; $("presetStatus").className = "status" + (err ? " error" : ""); }
+function showPresets(p) {
+  for (const [kind, id] of [["look", "lookList"], ["output", "outputList"]]) {
+    const sel = $(id), keep = sel.value;
+    sel.innerHTML = p[kind].map(n => `<option>${esc(n)}</option>`).join("");
+    if (p[kind].includes(keep)) sel.value = keep;
+  }
+}
+async function presetCall(path, body) {
+  const r = await fetch(path, { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const loadPresets = () => presetCall("/api/presets").then(showPresets).catch(() => {});
+for (const kind of ["look", "output"]) {
+  const list = $(kind + "List"), name = $(kind + "Name");
+  list.addEventListener("change", () => { name.value = list.value; });
+  $(kind + "Save").onclick = async () => {
+    const n = name.value.trim();
+    if (!n) return presetMsg("Type a name first.", true);
+    if ([...list.options].some(o => o.value === n) && !confirm(`Replace the preset "${n}"?`)) return;
+    showPresets(await presetCall("/api/presets/save", { kind, name: n }));
+    list.value = n; presetMsg(`Saved ${kind} preset "${n}".`);
+  };
+  $(kind + "Delete").onclick = async () => {
+    if (!list.value || !confirm(`Delete the preset "${list.value}"?`)) return;
+    showPresets(await presetCall("/api/presets/delete", { kind, name: list.value })); presetMsg("Deleted.");
+  };
+}
+const recall = async (kind, name, target, source) => {
+  if (!name) return presetMsg("Pick a preset first.", true);
+  try {
+    await presetCall("/api/presets/recall", { client: CLIENT + "-preset", kind, name, target, source: source || undefined });
+    presetMsg(`Recalled "${name}"` + (kind === "look" ? ` into ${target === "both" ? "both layers" : "layer " + target.toUpperCase()}.` : "."));
+  } catch (e) { presetMsg(e.message, true); }
+};
+document.querySelectorAll("[data-recall]").forEach(b => b.onclick = () => recall("look", $("lookList").value, b.dataset.recall, $("recallSource").value));
+$("lookList").addEventListener("dblclick", () => recall("look", $("lookList").value, "both"));
+$("outputRecall").onclick = () => recall("output", $("outputList").value);
+$("outputList").addEventListener("dblclick", () => recall("output", $("outputList").value));
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  if (!file) return;
+  try {
+    const r = await presetCall("/api/presets/import", JSON.parse(await file.text()));
+    const added = Object.values(r.added).flat();
+    presetMsg(added.length ? `Imported ${added.length}: ${added.join(", ")}` : "Nothing to import in that file.");
+    loadPresets();
+  } catch (err) { presetMsg("Couldn't import: " + err.message, true); }
+};
+
 $("openFolder").onclick = () => fetch("/api/open_folder", { method: "POST" });
 $("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
 $("quit").onclick = async () => {
@@ -552,7 +640,7 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   listen();               // first answer applies the app's current state
   await sleep(150);
   layers.forEach(loadPattern);
-  updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive();
+  updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive(); loadPresets();
   try { await initGL(); } catch (e) { setStatus("Preview shader error: " + e.message, true); }
   requestAnimationFrame(draw);
 })();

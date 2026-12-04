@@ -156,6 +156,10 @@ class StateStore:
 
 # ---------------------------------------------------------------- settings ---
 def config_dir():
+    if os.environ.get("MOIRE_CONFIG_DIR"):          # tests, portable installs
+        path = os.environ["MOIRE_CONFIG_DIR"]
+        os.makedirs(path, exist_ok=True)
+        return path
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     elif sys.platform == "darwin":

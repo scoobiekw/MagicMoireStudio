@@ -6,7 +6,7 @@ cd /d "%~dp0"
 
 python -m pip install numpy pillow moderngl glcontext glfw SpoutGL pyinstaller || exit /b 1
 
-set COMMON=--noconfirm --onefile --add-data "index.html;." --icon icon.ico --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend ^
+set COMMON=--noconfirm --onefile --add-data "index.html;." --icon icon.ico --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets ^
  --collect-all SpoutGL --collect-all glfw --collect-all glcontext --collect-all moderngl ^
  --exclude-module tkinter --exclude-module matplotlib --exclude-module scipy --exclude-module pandas
 

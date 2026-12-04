@@ -414,17 +414,19 @@ def start_render(params):
 
 # ------------------------------------------------- shared state, OSC, updates ---
 from blend import MODE_LABELS, blend_np, fragment_shader
-from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore
+from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore, config_dir
 from osc_control import OscControl
 from updater import Updater
+from presets import KINDS, MissingPreset, PresetStore
 
 settings = Settings()
+presets = PresetStore(os.path.join(config_dir(), "presets.json"))
 store = StateStore(PATTERNS, on_change=(lambda st: live.update(st)) if live else None)
 osc = OscControl(store, PATTERNS, {
     "render": lambda: start_render(store.snapshot()["state"]),
     "cancel": cancel_flag.set,
     "png": lambda: (lambda snap: export_png(snap["state"], snap["state"]["t"]))(store.snapshot()),
-})
+}, presets)
 updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MagicMoireStudio/{APP_VERSION}")
 
 
@@ -446,9 +448,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -490,6 +494,12 @@ class Handler(BaseHTTPRequestHandler):
             st = dict(live.status) if live else {"running": False, "error": LIVE_ERROR,
                                                   "backend": LIVE_BACKEND}
             return self._json(st)
+        if u.path == "/api/presets":
+            return self._json({k: presets.names(k) for k in KINDS})
+        if u.path == "/api/presets/export":
+            fname = f"magic_moire_presets_{time.strftime('%Y%m%d_%H%M%S')}.json"
+            return self._send(200, json.dumps(presets.export(), indent=2).encode(), "application/json",
+                              {"Content-Disposition": f'attachment; filename="{fname}"'})
         if u.path == "/api/status":
             with job_lock:
                 return self._json(dict(job))
@@ -537,6 +547,21 @@ class Handler(BaseHTTPRequestHandler):
                 os.startfile(RENDER_DIR)
             else:
                 subprocess.Popen(["open" if IS_MAC else "xdg-open", RENDER_DIR])
+            return self._json({"ok": True})
+        if u.path == "/api/presets/save":
+            presets.save(body["kind"], body["name"], store.snapshot()["state"])
+            return self._json({k: presets.names(k) for k in KINDS})
+        if u.path == "/api/presets/delete":
+            presets.delete(body["kind"], body["name"])
+            return self._json({k: presets.names(k) for k in KINDS})
+        if u.path == "/api/presets/import":
+            return self._json({"added": presets.import_(body)})
+        if u.path == "/api/presets/recall":
+            try:
+                patch = presets.recall(body["kind"], body["name"], body.get("target", "both"), body.get("source"))
+            except MissingPreset as e:
+                return self._json({"error": str(e)}, 404)
+            store.apply(patch, str(body.get("client", "preset")))
             return self._json({"ok": True})
         if u.path == "/api/quit":
             self._json({"ok": True})

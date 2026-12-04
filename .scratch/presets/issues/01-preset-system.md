@@ -1,6 +1,6 @@
 # Preset system: save and recall Layer A, Layer B or Both, with export
 
-Status: needs-triage
+Status: resolved
 Type: enhancement
 
 ## Request
@@ -65,3 +65,19 @@ preset store seam.
   and live output follow.
 - Export, then import into a clean settings folder, reproduces the same presets.
 - README documents the Presets panel and the OSC addresses.
+
+## Decisions (2026-12-03)
+
+- **Seams under test:** preset store module, HTTP API, OSC handler (all three agreed).
+- **Cross-recall allowed:** recall takes a source layer from the preset and a target layer
+  (A->A, A->B, B->A, B->B), or Both.
+- **Look presets hold the look only:** both layers, Show layer B, blend mode, background.
+- **Output settings get presets of their own** (size, fps, codec, duration settings), kept
+  separately from look presets and recalled on their own.
+- **Import merges** with existing presets; a clashing name becomes "Name (2)".
+
+## Answer
+
+Built test-first (13 tests in `tests/`): `presets.py` (store), `/api/presets…` endpoints,
+`/moire/preset/…` and `/moire/output/…` OSC addresses, and a Presets panel on the page.
+Recalling into B also switches Show layer B on; recalling into A leaves visibility alone.
