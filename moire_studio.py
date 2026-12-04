@@ -41,7 +41,6 @@ def _pictures_dir():
     try:
         import ctypes
         import uuid
-        from ctypes import wintypes
         fid = uuid.UUID("{33E28130-4E1E-4676-835A-98395C3BC3BB}")  # FOLDERID_Pictures
         guid = (ctypes.c_byte * 16).from_buffer_copy(fid.bytes_le)
         p = ctypes.c_wchar_p()
@@ -523,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/config":
             return self._json({"version": APP_VERSION, "defaults": DEFAULT_LAYERS, "ranges": RANGES,
                                "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
-                               "platform": sys.platform, "mode_labels": MODE_LABELS,
+                               "platform": sys.platform, "mode_labels": MODE_LABELS, "app_dir": HERE,
                                "round_to": ROUND_TO, "codec_names": CODEC_NAMES})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
@@ -640,9 +639,9 @@ if __name__ == "__main__":
     print(f"Magic Moire Studio running at {url}  (Ctrl+C to stop)", flush=True)
     print(f"Renders go to {RENDER_DIR}")
     print(f"ffmpeg: {FFMPEG or 'NOT FOUND - rendering will fail'}")
-    print(f"Magic Moire Studio {APP_VERSION}")
+    print(f"Magic Moire Studio {APP_VERSION}, serving {HERE}")
     print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
-    print(f"OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
+    print("OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
     print("Use the Quit button in the page, or close this window, to quit.", flush=True)
     if "--no-browser" not in sys.argv and os.environ.get("MOIRE_NO_BROWSER") != "1":
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()

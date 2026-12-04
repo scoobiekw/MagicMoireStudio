@@ -185,3 +185,30 @@ def test_pattern_stays_centred_when_width_and_height_differ_in_odd_or_even(app, 
     assert frame.shape[:2] == (height, width)
     assert np.abs(frame - frame[::-1]).max() <= 2         # top-bottom mirror
     assert np.abs(frame - frame[:, ::-1]).max() <= 2      # left-right mirror
+
+
+# The geometry contract every renderer shares (NumPy here, the GLSL shader for the
+# preview and live output): +x moves right, +y moves down, + angle turns clockwise.
+def frame_with(app, layer):
+    app("/api/state", {"client": "test", "state": {
+        "width": 400, "height": 300, "background": "white", "playing": False,
+        "layers": {"0": {"color": "#000000", "spin": 0, **layer}, "1": {"on": False}}}})
+    return png_pixels(app("/api/png", {"t": 0})["path"])[..., 0]
+
+
+def test_offset_moves_the_pattern_centre_right_and_down(app):
+    frame = frame_with(app, {"kind": "circles", "period": 40, "duty": 0.5, "angle": 0, "x": 100, "y": 60})
+
+    cx, cy = 200 + 100, 150 + 60
+    assert frame[cy, cx] < 64                                         # the centre dot
+    for dx, dy in ((20, 0), (-20, 0), (0, 20), (0, -20)):             # the gap around it
+        assert frame[cy + dy, cx + dx] > 192
+
+
+def test_positive_angle_turns_the_pattern_clockwise(app):
+    frame = frame_with(app, {"kind": "radial", "count": 1, "duty": 0.1, "angle": 90, "x": 0, "y": 0})
+
+    # one ray, pointing right at angle 0; turned 90° clockwise it points down
+    assert frame[150 + 100, 200] < 64
+    assert frame[150, 200 + 100] > 192
+    assert frame[150 - 100, 200] > 192

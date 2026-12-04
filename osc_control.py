@@ -45,7 +45,7 @@ from app_state import CHOICES, layer_ranges
 from blend import mode_name, parse_color
 from presets import MissingPreset
 
-ADDRESS_HELP = [l.strip() for l in __doc__.splitlines() if l.strip().startswith("/moire")]
+ADDRESS_HELP = [line.strip() for line in __doc__.splitlines() if line.strip().startswith("/moire")]
 
 LAYER_ALIASES = {"a": 0, "1": 0, "b": 1, "2": 1}
 PARAM_ALIASES = {"pattern": "kind", "kind": "kind", "spacing": "period", "period": "period",
@@ -240,7 +240,8 @@ class OscControl:
         parts = parts[1:]
         arg = args[0] if args else None
         st = self.store.snapshot()["state"]
-        apply = lambda patch, **kw: self.store.apply(patch, "osc", **kw)
+        def apply(patch, **kw):
+            return self.store.apply(patch, "osc", **kw)
 
         if parts and parts[0] in LAYER_ALIASES:
             i = LAYER_ALIASES[parts[0]]
