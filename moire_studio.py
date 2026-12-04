@@ -1,6 +1,6 @@
-"""Moire Studio - pick two patterns, tune them, preview live, render a looping MOV.
+"""Magic Moire Studio - pick two patterns, tune them, preview live, render a looping MOV.
 
-Run:  python moire_studio.py   (or MoireStudio.exe / Moire Studio.app) - opens http://127.0.0.1:8765
+Run:  python moire_studio.py   (or MagicMoireStudio.exe / Magic Moire Studio.app) - opens http://127.0.0.1:8765
 Build: Windows -> build_windows.bat     macOS -> ./build_mac.sh     (see README.md)
 
 Live output: Spout on Windows, Syphon on macOS (live_output.py).
@@ -261,27 +261,19 @@ def layer_frame(img, big, ox, oy, size, angle):
     return np.asarray(rimg.crop((left, top, left + size, top + size)), np.float32) / 255.0
 
 
-def combine(a, b, mode):
-    if mode == "xor":
-        return a + b - 2 * a * b
-    if mode == "intersect":
-        return a * b
-    return a + b - a * b
-
-
 def active_layers(layers):
     """Layer A always; later layers only when switched on."""
     return [L for i, L in enumerate(layers) if i == 0 or L.get("on", True)]
 
 
-def render_frame(layers, canvases, size, t, mode):
-    """Alpha (0..1 float) of one frame at time t."""
+def render_frame(layers, canvases, size, t, mode, background="transparent"):
+    """One coloured frame at time t: uint8 RGBA (transparent) or RGB (opaque background)."""
     fr = []
     for L, (img, big, ox, oy) in zip(layers, canvases):
         ang = float(L.get("angle", 0)) + float(L["spin"]) * t
-        fr.append(layer_frame(img, big, ox, oy, size, ang))
-    a = fr[0] if len(fr) == 1 else combine(fr[0], fr[1], mode)
-    return np.clip(a, 0, 1)
+        fr.append(np.clip(layer_frame(img, big, ox, oy, size, ang), 0, 1))
+    col_b = layers[1].get("color") if len(layers) > 1 else None
+    return blend_np(fr[0], fr[1] if len(fr) > 1 else None, layers[0].get("color"), col_b, mode, background)
 
 
 def _unique_path(base, ext):
@@ -306,15 +298,11 @@ def export_png(params, t):
     if T:
         t = float(t) % T          # same point in the loop the preview shows
     canv = [layer_canvas(L, size) for L in layers]
-    a8 = (render_frame(layers, canv, size, float(t), params.get("mode", "union")) * 255 + 0.5).astype(np.uint8)
+    img = render_frame(layers, canv, size, float(t), params.get("mode", "alpha"),
+                       params.get("background", "transparent"))
     os.makedirs(RENDER_DIR, exist_ok=True)
     out = _unique_path(_base_name(layers) + f"_t{float(t):.2f}s", ".png")
-    if params.get("background", "transparent") == "transparent":
-        rgba = np.zeros((size, size, 4), np.uint8)
-        rgba[..., 3] = a8
-        Image.fromarray(rgba, "RGBA").save(out, optimize=True)
-    else:
-        Image.fromarray(255 - a8, "L").save(out, optimize=True)
+    Image.fromarray(img, "RGBA" if img.shape[2] == 4 else "RGB").save(out, optimize=True)
     return out
 
 
@@ -322,10 +310,10 @@ def run_render(params):
     try:
         size = max(64, int(params["size"]) // 4 * 4)  # HAP needs multiples of 4
         if not FFMPEG:
-            raise RuntimeError("ffmpeg not found. Put ffmpeg.exe next to MoireStudio.exe or add it to PATH.")
+            raise RuntimeError("ffmpeg not found. Put ffmpeg.exe next to MagicMoireStudio.exe or add it to PATH.")
         fps = float(params["fps"])
         layers = active_layers(params["layers"])
-        mode = params.get("mode", "union")
+        mode = params.get("mode", "alpha")
         codec = params.get("codec", "hap")
         bg = params.get("background", "transparent")
         if params.get("duration_mode") == "loop":
@@ -344,7 +332,7 @@ def run_render(params):
             out = _unique_path(_base_name(layers), "")
             os.makedirs(out)
             target = os.path.join(out, "frame_%05d.png")
-            venc = ["-c:v", "png", "-pix_fmt", "rgba" if alpha else "gray"]
+            venc = ["-c:v", "png", "-pix_fmt", "rgba" if alpha else "rgb24"]
         else:
             out = _unique_path(_base_name(layers), ".mov")
             target = out
@@ -358,7 +346,7 @@ def run_render(params):
         else:
             venc = ["-c:v", "hap", "-format", "hap_alpha" if alpha else "hap", "-chunks", "4"]
         cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
-               "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "gray",
+               "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "rgb24",
                "-s", f"{size}x{size}", "-r", f"{fps}", "-i", "-",
                *venc, target]
 
@@ -367,7 +355,6 @@ def run_render(params):
         canv = [layer_canvas(L, size) for L in layers]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        rgba = np.zeros((size, size, 4), np.uint8)
         t0 = time.time()
         for i in range(nframes):
             if cancel_flag.is_set():
@@ -383,13 +370,7 @@ def run_render(params):
                     job.update(state="idle", message="Cancelled.")
                 return
             t = i * T / nframes  # frame nframes == frame 0, so the loop is seamless
-            a = render_frame(layers, canv, size, t, mode)
-            a8 = (a * 255 + 0.5).astype(np.uint8)
-            if alpha:
-                rgba[..., 3] = a8
-                proc.stdin.write(rgba.tobytes())
-            else:
-                proc.stdin.write((255 - a8).tobytes())
+            proc.stdin.write(render_frame(layers, canv, size, t, mode, bg).tobytes())
             el = time.time() - t0
             eta = el / (i + 1) * (nframes - i - 1)
             with job_lock:
@@ -432,6 +413,7 @@ def start_render(params):
 
 
 # ------------------------------------------------- shared state, OSC, updates ---
+from blend import MODE_LABELS, blend_np, fragment_shader
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore
 from osc_control import OscControl
 from updater import Updater
@@ -443,7 +425,7 @@ osc = OscControl(store, PATTERNS, {
     "cancel": cancel_flag.set,
     "png": lambda: (lambda snap: export_png(snap["state"], snap["state"]["t"]))(store.snapshot()),
 })
-updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MoireStudio/{APP_VERSION}")
+updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MagicMoireStudio/{APP_VERSION}")
 
 
 def apply_settings(patch):
@@ -494,7 +476,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/config":
             return self._json({"version": APP_VERSION, "defaults": DEFAULT_LAYERS, "ranges": RANGES,
                                "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
-                               "platform": sys.platform})
+                               "platform": sys.platform, "mode_labels": MODE_LABELS})
+        if u.path == "/api/shader":
+            return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":
             v = int(q.get("v", -1))
             return self._json(store.snapshot() if v < 0 else store.wait(v))
@@ -522,7 +506,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": err}, 409) if err else self._json({"ok": True})
         if u.path == "/api/png":
             try:
-                path = export_png(body.get("state", body), float(body.get("t", 0)))
+                st = body.get("state") or store.snapshot()["state"]     # default: the app's current state
+                path = export_png(st, float(body.get("t", st.get("t", 0))))
             except Exception as e:
                 return self._json({"error": f"PNG export failed: {e}"}, 500)
             return self._json({"ok": True, "path": path, "name": os.path.basename(path)})
@@ -578,10 +563,10 @@ if __name__ == "__main__":
         sys.exit("No free port found.")
     server_ref["srv"] = srv
     url = f"http://127.0.0.1:{port}"
-    print(f"Moire Studio running at {url}  (Ctrl+C to stop)", flush=True)
+    print(f"Magic Moire Studio running at {url}  (Ctrl+C to stop)", flush=True)
     print(f"Renders go to {RENDER_DIR}")
     print(f"ffmpeg: {FFMPEG or 'NOT FOUND - rendering will fail'}")
-    print(f"Moire Studio {APP_VERSION}")
+    print(f"Magic Moire Studio {APP_VERSION}")
     print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
     print(f"OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
     print("Use the Quit button in the page, or close this window, to quit.", flush=True)

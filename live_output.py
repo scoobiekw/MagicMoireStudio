@@ -1,4 +1,4 @@
-"""Real-time GPU renderer for Moire Studio with live video sharing.
+"""Real-time GPU renderer for Magic Moire Studio with live video sharing.
 
 Windows: Spout  (SpoutGL)       - GPU texture shared directly.
 macOS:   Syphon (syphon-python) - frame read back from the GPU and published
@@ -20,47 +20,10 @@ IS_MAC = sys.platform == "darwin"
 BACKEND_NAME = "Syphon" if IS_MAC else "Spout"
 GL_TEXTURE_2D = 0x0DE1
 
-VERT = """
-#version 330
-void main() {
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-"""
+import blend
 
-FRAG = """
-#version 330
-uniform sampler2D texA;
-uniform sampler2D texB;
-uniform float bigA;
-uniform float bigB;
-uniform vec2 offA;
-uniform vec2 offB;
-uniform float angA;
-uniform float angB;
-uniform float W;
-uniform int mode;     // 0 union, 1 xor, 2 intersect
-uniform int bg;       // 0 transparent, 1 white
-uniform int hasB;
-out vec4 color;
-
-float layer(sampler2D t, float big, vec2 off, float ang, vec2 p) {
-    vec2 d = p - off;
-    float c = cos(ang), s = sin(ang);
-    vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);   // undo clockwise spin
-    return texture(t, (q + big * 0.5) / big).r;
-}
-
-void main() {
-    // image coordinates: origin at frame centre, y pointing down
-    vec2 p = vec2(gl_FragCoord.x, W - gl_FragCoord.y) - W * 0.5;
-    float a = layer(texA, bigA, offA, angA, p);
-    float b = hasB == 1 ? layer(texB, bigB, offB, angB, p) : 0.0;
-    float o = mode == 1 ? a + b - 2.0 * a * b : (mode == 2 ? a * b : a + b - a * b);
-    o = clamp(o, 0.0, 1.0);
-    color = bg == 0 ? vec4(0.0, 0.0, 0.0, o) : vec4(vec3(1.0 - o), 1.0);
-}
-"""
+VERT = blend.VERTEX_GL
+FRAG = blend.fragment_shader(webgl=False)
 
 
 # ------------------------------------------------------------------ backends ---
@@ -131,7 +94,7 @@ def _make_context():
     glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
     glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
     glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
-    window = glfw.create_window(64, 64, "Moire Studio live", None, None)
+    window = glfw.create_window(64, 64, "Magic Moire Studio live", None, None)
     if not window:
         glfw.terminate()
         raise RuntimeError("Could not create an OpenGL 3.3 context.")
@@ -217,7 +180,7 @@ class LiveOutput:
                     P = self._params
                 size = max(64, int(P["size"]) // 4 * 4)
                 fps = max(1.0, float(P.get("fps", 30)))
-                name = (P.get("name") or "Moire Studio").strip()[:250]
+                name = (P.get("name") or "Magic Moire Studio").strip()[:250]
                 flip = bool(P.get("flip"))
 
                 if name != sender_name:
@@ -271,10 +234,11 @@ class LiveOutput:
                         prog["bigB"].value = float(tex[1][2])
                         prog["offB"].value = (float(LB.get("x", 0)), float(LB.get("y", 0)))
                         prog["angB"].value = math.radians(float(LB.get("angle", 0)) + float(LB["spin"]) * t_now)
-                    prog["hasB"].value = 1 if tex[1] and LB.get("on", True) else 0
+                    hasB = 1 if tex[1] and LB.get("on", True) else 0
+                    prog["hasB"].value = hasB
                     prog["W"].value = float(size)
-                    prog["mode"].value = {"xor": 1, "intersect": 2}.get(P.get("mode"), 0)
-                    prog["bg"].value = 0 if P.get("background", "transparent") == "transparent" else 1
+                    for k, v in blend.uniforms(P, P["layers"]).items():
+                        prog[k].value = v
                     vao.render(vertices=3)
                     ctx.finish()
                     sender.publish(fbo, fbo_tex, size, flip)

@@ -1,8 +1,8 @@
-"""Update checks and Windows self-update for Moire Studio.
+"""Update checks and Windows self-update for Magic Moire Studio.
 
 Update source (settings "update_source"):
   github:owner/repo   latest GitHub release. Asset names:
-                        MoireStudio.exe, MoireStudio_with_ffmpeg.exe,
+                        MagicMoireStudio.exe, MagicMoireStudio_with_ffmpeg.exe,
                         a .zip containing "mac" (and "arm64" / "x86_64" if both exist)
                       Checksums come from GitHub's asset digests, or a SHA256SUMS.txt asset.
   https://.../x.json  a manifest:
@@ -49,9 +49,9 @@ def _get(url, user_agent):
 def _pick_github_asset(assets, var):
     names = {a["name"]: a for a in assets}
     if var == "windows":
-        return names.get("MoireStudio.exe")
+        return names.get("MagicMoireStudio.exe") or names.get("MoireStudio.exe")
     if var == "windows_ffmpeg":
-        return names.get("MoireStudio_with_ffmpeg.exe")
+        return names.get("MagicMoireStudio_with_ffmpeg.exe") or names.get("MoireStudio_with_ffmpeg.exe")
     if var == "mac":
         macs = [a for a in assets if "mac" in a["name"].lower() and a["name"].lower().endswith(".zip")]
         arch = "arm64" if platform.machine() == "arm64" else "x86_64"

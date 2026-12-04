@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moire Studio</title>
+<title>Magic Moire Studio</title>
 <style>
   :root { --bg:#16171a; --panel:#1f2024; --line:#2e3036; --text:#e6e6e6; --dim:#9a9ca3; --accent:#4f8cff; --ok:#4fd18b; --warn:#ffb35c; }
   * { box-sizing: border-box; }
@@ -29,6 +29,9 @@
   .canvas-wrap { position:relative; width:min(100%, calc(100vh - 120px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line); }
   .canvas-wrap.transparent { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
   .canvas-wrap.white { background:#fff; }
+  .canvas-wrap.black { background:#000; }
+  input[type=color] { width:52px; height:30px; padding:2px; cursor:pointer; }
+  .row .hex { flex:1; color:var(--dim); font-family:ui-monospace, Consolas, monospace; }
   canvas { width:100%; height:100%; display:block; }
   .transport { display:flex; gap:8px; align-items:center; width:min(100%, calc(100vh - 120px)); }
   .transport input { flex:1; }
@@ -70,16 +73,13 @@
   <div class="panel">
     <div class="info update" id="updateBanner" style="display:none;margin:0 0 12px"></div>
     <h2>Combine &amp; output</h2>
-    <label>Blend</label>
-    <select id="mode">
-      <option value="union">Overlay (union)</option>
-      <option value="xor">Difference (XOR)</option>
-      <option value="intersect">Intersect</option>
-    </select>
+    <label>Blend (B over A)</label>
+    <select id="mode"></select>
     <label>Background</label>
     <select id="background">
       <option value="transparent">Transparent (alpha)</option>
       <option value="white">White</option>
+      <option value="black">Black</option>
     </select>
     <label>Codec</label>
     <select id="codec">
@@ -114,7 +114,7 @@
     <h2><span class="backendName">Spout</span> output (live)</h2>
     <label class="check"><input type="checkbox" id="spoutOn"> Send to <span class="backendName">Spout</span></label>
     <label>Sender name</label>
-    <input type="text" id="spoutName" value="Moire Studio">
+    <input type="text" id="spoutName" value="Magic Moire Studio">
     <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
     <div class="info" id="spoutInfo">Off. Uses the output size, FPS, blend and background above; follows play, pause and scrub.</div>
 
@@ -142,7 +142,7 @@
     </details>
 
     <hr>
-    <button id="quit" style="width:100%">Quit Moire Studio</button>
+    <button id="quit" style="width:100%">Quit Magic Moire Studio</button>
     <div class="version" id="version"></div>
   </div>
 </div>
@@ -152,7 +152,7 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CLIENT = "web-" + Math.random().toString(36).slice(2, 10);
 const PREVIEW = 720;
-const LAYER_KEYS = ["kind", "period", "duty", "count", "spin", "angle", "x", "y"];
+const LAYER_KEYS = ["kind", "color", "period", "duty", "count", "spin", "angle", "x", "y"];
 const PATTERN_KEYS = ["period", "duty", "count", "x", "y", "kind"];   // changes that need a new pattern image
 let CFG, PATTERNS = {}, layers = [];
 let loopT = null, playing = true, t = 0, last = performance.now();
@@ -175,6 +175,9 @@ function buildLayer(L, idx, host) {
       <div class="offNote">Layer ${"AB"[idx]} is hidden. Only layer A is shown, rendered and sent live, and the loop length comes from layer A alone.</div>` : ""}
     <div class="layerBody">
     <label>Pattern</label><select data-k="kind">${opts}</select>
+    <label>Colour</label><div class="row">
+      <input type="color" data-k="color" value="${L.color}"><span class="hex" data-hex>${L.color}</span>
+      <button class="reset" data-reset="color" title="Reset to default">↺</button></div>
     ${slider("period", "Spacing (px at output size)", 1, L.period)}
     ${slider("duty", "Line weight", 0.01, L.duty)}
     <div data-count>${slider("count", "Count (rays / arms / spokes)", 1, L.count)}</div>
@@ -191,7 +194,8 @@ function buildLayer(L, idx, host) {
   const defaultOf = k => k === "count" && "count" in PATTERNS[L.kind] ? PATTERNS[L.kind].count : defaults[k];
   const markChanged = k => {
     const b = box.querySelector(`[data-reset="${k}"]`);
-    if (b) b.classList.toggle("changed", Math.abs(L[k] - defaultOf(k)) > 1e-9);
+    const v = L[k], d = defaultOf(k);
+    if (b) b.classList.toggle("changed", typeof v === "string" ? v !== d : Math.abs(v - d) > 1e-9);
   };
   const showCount = () => { countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none"; };
 
@@ -212,7 +216,10 @@ function buildLayer(L, idx, host) {
     scheduleLoop();
     pushState();
   };
-  const syncInputs = k => box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { if (i.tagName !== "SELECT") i.value = L[k]; });
+  const syncInputs = k => {
+    box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { if (i.tagName !== "SELECT") i.value = L[k]; });
+    if (k === "color") box.querySelector("[data-hex]").textContent = L.color;
+  };
 
   const onBox = box.querySelector("[data-on]");
   const setOn = on => {
@@ -225,7 +232,7 @@ function buildLayer(L, idx, host) {
   if (onBox) onBox.addEventListener("change", () => setOn(onBox.checked));
   box.addEventListener("input", e => {
     const k = e.target.dataset.k; if (!k) return;
-    if (k === "kind") return set("kind", e.target.value);
+    if (k === "kind" || k === "color") return set(k, e.target.value);
     const v = parseFloat(e.target.value);
     if (!Number.isNaN(v)) set(k, v);
   });
@@ -247,8 +254,8 @@ function loadPattern(L) {
   const ox = Math.abs(L.x * s), oy = Math.abs(L.y * s), half = PREVIEW / 2;
   const big = Math.ceil(Math.hypot(half + ox, half + oy) * 2) + 4;
   const q = new URLSearchParams({ kind: L.kind, size: big, period: L.period * s, duty: L.duty, count: L.count, ref: PREVIEW });
-  const img = new Image();
-  img.onload = () => { L.img = img; L.big = big; };
+  const img = new Image(), seq = (L.loadSeq = (L.loadSeq || 0) + 1);
+  img.onload = () => { if (seq === L.loadSeq) { L.img = img; L.big = big; } };   // ignore slower, older requests
   img.src = "/api/pattern.png?" + q;
 }
 
@@ -332,7 +339,50 @@ async function listen() {
 }
 
 // ---------------------------------------------------------------- preview
-const ctx = $("view").getContext("2d");
+// WebGL 2 runs the same blend shader as the live output (served by the app),
+// so colours and blend modes look identical in the preview, live and renders.
+const gl = $("view").getContext("webgl2", { premultipliedAlpha: false, antialias: false });
+let prog = null;
+const U = {};
+const BG = { white: [1, 1, 1], black: [0, 0, 0] };
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+async function initGL() {
+  if (!gl) { setStatus("This browser has no WebGL 2, so the preview can't be shown. Renders and live output still work.", true); return; }
+  const frag = await fetch("/api/shader").then(r => r.text());
+  const vert = `#version 300 es
+void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+  const compile = (type, src) => {
+    const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vert));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, frag));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  gl.useProgram(p);
+  for (const n of ["texA", "texB", "bigA", "bigB", "offA", "offB", "angA", "angB", "W", "mode", "hasB", "colA", "colB", "bgOn", "bgCol"])
+    U[n] = gl.getUniformLocation(p, n);
+  gl.uniform1i(U.texA, 0); gl.uniform1i(U.texB, 1);
+  gl.bindVertexArray(gl.createVertexArray());
+  prog = p;
+}
+function bindLayer(L, unit) {
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  if (!L.tex) L.tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, L.tex);
+  if (L.texImg !== L.img) {     // new pattern image: upload it
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, L.img);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    L.texImg = L.img;
+  }
+}
 function draw() {
   const now = performance.now();
   if (playing) t += (now - last) / 1000;
@@ -340,17 +390,31 @@ function draw() {
   const span = loopT || parseFloat($("duration").value) || 10;
   if (playing) { t %= span; $("scrub").value = t / span; }
   $("clock").textContent = `${(t % span).toFixed(2)} / ${span.toFixed(2)} s`;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalCompositeOperation = "source-over";
-  ctx.clearRect(0, 0, PREVIEW, PREVIEW);
-  const s = PREVIEW / outSize(), mode = $("mode").value;
-  layers.forEach((L, i) => {
-    if (!L.img || (i > 0 && L.on === false)) return;
-    ctx.globalCompositeOperation = i === 0 ? "source-over" : (mode === "xor" ? "xor" : mode === "intersect" ? "source-in" : "source-over");
-    ctx.setTransform(1, 0, 0, 1, PREVIEW / 2 + L.x * s, PREVIEW / 2 + L.y * s);
-    ctx.rotate((L.angle + L.spin * t) * Math.PI / 180);
-    ctx.drawImage(L.img, -L.big / 2, -L.big / 2);
-  });
+  if (prog) {
+    gl.viewport(0, 0, PREVIEW, PREVIEW);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    const [A, B] = layers;
+    if (A && A.img) {
+      const s = PREVIEW / outSize();
+      const hasB = B && B.img && B.on !== false;
+      const setLayer = (L, unit, sfx) => {
+        bindLayer(L, unit);
+        gl.uniform1f(U["big" + sfx], L.big);
+        gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
+        gl.uniform1f(U["ang" + sfx], (L.angle + L.spin * t) * Math.PI / 180);
+        gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));
+      };
+      setLayer(A, 0, "A");
+      if (hasB) setLayer(B, 1, "B"); else { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex); }
+      gl.uniform1f(U.W, PREVIEW);
+      gl.uniform1i(U.mode, Math.max(0, CFG.choices.mode.indexOf($("mode").value)));
+      gl.uniform1i(U.hasB, hasB ? 1 : 0);
+      const bg = BG[$("background").value];
+      gl.uniform1i(U.bgOn, bg ? 1 : 0);
+      gl.uniform3fv(U.bgCol, bg || [0, 0, 0]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
   requestAnimationFrame(draw);
 }
 
@@ -366,9 +430,9 @@ $("spoutFlip").onchange = () => pushState();
 $("openFolder").onclick = () => fetch("/api/open_folder", { method: "POST" });
 $("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
 $("quit").onclick = async () => {
-  if (!confirm("Quit Moire Studio? Any render in progress and the live output will stop.")) return;
+  if (!confirm("Quit Magic Moire Studio? Any render in progress and the live output will stop.")) return;
   await fetch("/api/quit", { method: "POST" }).catch(() => {});
-  document.body.innerHTML = '<p style="padding:40px;font-size:16px">Moire Studio has quit. You can close this tab.</p>';
+  document.body.innerHTML = '<p style="padding:40px;font-size:16px">Magic Moire Studio has quit. You can close this tab.</p>';
 };
 
 const renderLabel = () => { $("render").textContent = $("codec").value === "png" ? "Render PNG frames" : "Render MOV"; };
@@ -464,7 +528,7 @@ async function pollUpdate() {
   setTimeout(pollUpdate, p.state === "idle" ? 5000 : 500);
 }
 async function installUpdate() {
-  if (!confirm("Download and install the update now? Moire Studio will restart (renders and live output stop).")) return;
+  if (!confirm("Download and install the update now? Magic Moire Studio will restart (renders and live output stop).")) return;
   const r = await fetch("/api/update/install", { method: "POST" }).then(r => r.json());
   if (r.error) alert(r.error);
 }
@@ -478,9 +542,10 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   CFG = await fetch("/api/config").then(r => r.json());
   PATTERNS = await fetch("/api/patterns").then(r => r.json());
   document.querySelectorAll(".backendName").forEach(e => e.textContent = CFG.backend);
-  $("version").textContent = `Moire Studio v${CFG.version}`;
+  $("version").textContent = `Magic Moire Studio v${CFG.version}`;
   $("oscOn").checked = CFG.settings.osc_enabled; $("oscPort").value = CFG.settings.osc_port;
   $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
+  for (const m of CFG.choices.mode) $("mode").add(new Option(CFG.mode_labels[m] || m, m));
   layers = CFG.defaults.map(d => ({ ...d, img: null }));
   buildLayer(layers[0], 0, $("layerA"));
   buildLayer(layers[1], 1, $("layerB"));
@@ -488,6 +553,7 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   await sleep(150);
   layers.forEach(loadPattern);
   updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive();
+  try { await initGL(); } catch (e) { setStatus("Preview shader error: " + e.message, true); }
   requestAnimationFrame(draw);
 })();
 </script>

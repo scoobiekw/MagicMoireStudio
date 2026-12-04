@@ -1,4 +1,4 @@
-"""Shared state for Moire Studio: one source of truth for the browser page,
+"""Shared state for Magic Moire Studio: one source of truth for the browser page,
 OSC control and the live (Spout/Syphon) output, plus persistent settings."""
 import copy
 import json
@@ -7,20 +7,22 @@ import sys
 import threading
 import time
 
-APP_VERSION = "1.1.0"
-REPO = "scoobiekw/MagicMoireMaker"
+from blend import MODES, mode_name, parse_color
+
+APP_VERSION = "1.2.0"
+REPO = "scoobiekw/MagicMoireStudio"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
 DEFAULT_LAYERS = [
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0, "on": True},
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0, "on": True},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0, "on": True, "color": "#000000"},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0, "on": True, "color": "#000000"},
 ]
 
 DEFAULT_STATE = {
     "layers": DEFAULT_LAYERS,
-    "mode": "union", "background": "transparent", "codec": "hap",
+    "mode": "alpha", "background": "transparent", "codec": "hap",
     "size": 2160, "fps": 30, "duration_mode": "loop", "duration": 10, "max_loop": 120,
-    "enabled": False, "name": "Moire Studio", "flip": False,
+    "enabled": False, "name": "Magic Moire Studio", "flip": False,
     "playing": True, "t": 0.0,
 }
 
@@ -30,12 +32,12 @@ RANGES = {
     "angle": (-180, 180), "x": (-540, 540), "y": (-540, 540),
 }
 CHOICES = {
-    "mode": ["union", "xor", "intersect"],
-    "background": ["transparent", "white"],
+    "mode": MODES,
+    "background": ["transparent", "white", "black"],
     "codec": ["hap", "prores", "png"],
     "duration_mode": ["loop", "fixed"],
 }
-LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on")
+LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on", "color")
 
 
 def _clamp(v, lo, hi):
@@ -88,6 +90,8 @@ class StateStore:
                     L["kind"] = lp["kind"]
                     if "count" not in lp and "count" in self.patterns[L["kind"]]:
                         L["count"] = self.patterns[L["kind"]]["count"]
+                if "color" in lp:
+                    L["color"] = parse_color(lp["color"], L["color"])
                 if "on" in lp and i > 0:       # layer A is always on
                     L["on"] = bool(lp["on"])
                 for k, (lo, hi) in RANGES.items():
@@ -97,6 +101,8 @@ class StateStore:
                         except (TypeError, ValueError):
                             continue
                         L[k] = int(round(v)) if k == "count" else round(v, 4)  # OSC floats are 32-bit
+            if "mode" in patch:
+                patch = dict(patch, mode=mode_name(patch["mode"]))   # accepts old names like "union"
             for k, opts in CHOICES.items():
                 if k in patch and patch[k] in opts:
                     d[k] = patch[k]
@@ -131,7 +137,7 @@ class StateStore:
     def reset(self, what, source):
         """what: 'all', 0 or 1 (a layer), or (layer, key)."""
         if what == "all":
-            return self.apply({"layers": copy.deepcopy(DEFAULT_LAYERS), "mode": "union"}, source)
+            return self.apply({"layers": copy.deepcopy(DEFAULT_LAYERS), "mode": "alpha"}, source)
         if isinstance(what, tuple) and what[1] == "on":
             return self.apply({"layers": {what[0]: {"on": True}}}, source)
         if isinstance(what, tuple):

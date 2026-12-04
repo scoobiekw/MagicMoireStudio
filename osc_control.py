@@ -1,4 +1,4 @@
-"""OSC input for Moire Studio (UDP, no extra dependencies).
+"""OSC input for Magic Moire Studio (UDP, no extra dependencies).
 
 Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
 ".../norm" with 0..1, scaled to the slider range (handy for TouchOSC faders).
@@ -11,10 +11,11 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/a/angle       f     start angle, degrees
     /moire/a/x, /y       f     offset in px
     /moire/b/on          i|f   1/0 show or hide layer B (no argument toggles)
+    /moire/a/color       s|fff "#ff8800", or r g b as 0..1 floats or 0..255 ints
     /moire/a/<param>/norm f    0..1 mapped onto the range
     /moire/a/<param>/reset     reset one value;  /moire/a/reset  resets the layer
-    /moire/mode          s|i   union | xor | intersect   (0, 1, 2)
-    /moire/background    s|i   transparent | white       (0, 1)
+    /moire/mode          s|i   alpha | add | difference | difference_inverted | xor | intersect  (0..5)
+    /moire/background    s|i   transparent | white | black   (0, 1, 2)
     /moire/play          i|f   1 = play, 0 = pause (no argument toggles)
     /moire/time          f     jump to this time in seconds
     /moire/live          i|f   1/0 start/stop Spout or Syphon output
@@ -34,13 +35,15 @@ import time
 from collections import deque
 
 from app_state import CHOICES, RANGES
+from blend import mode_name, parse_color
 
 ADDRESS_HELP = [l.strip() for l in __doc__.splitlines() if l.strip().startswith("/moire")]
 
 LAYER_ALIASES = {"a": 0, "1": 0, "b": 1, "2": 1}
 PARAM_ALIASES = {"pattern": "kind", "kind": "kind", "spacing": "period", "period": "period",
                  "weight": "duty", "duty": "duty", "count": "count", "spin": "spin",
-                 "angle": "angle", "x": "x", "y": "y", "on": "on", "enable": "on", "show": "on"}
+                 "angle": "angle", "x": "x", "y": "y", "on": "on", "enable": "on", "show": "on",
+                 "color": "color", "colour": "color"}
 
 
 # ------------------------------------------------------------------- parsing ---
@@ -106,7 +109,8 @@ def build_message(addr, *args):
 def _choice(key, arg):
     opts = CHOICES[key]
     if isinstance(arg, str):
-        return arg.lower() if arg.lower() in opts else None
+        v = mode_name(arg) if key == "mode" else arg.lower()
+        return v if v in opts else None
     try:
         return opts[int(arg)] if 0 <= int(arg) < len(opts) else None
     except (TypeError, ValueError):
@@ -199,6 +203,19 @@ class OscControl:
             mod = rest[1] if len(rest) > 1 else None
             if mod == "reset":
                 self.store.reset((i, key), "osc"); return True
+            if key == "color":
+                if isinstance(arg, str):
+                    c = parse_color(arg, None)
+                elif len(args) >= 3 and all(isinstance(v, (int, float)) for v in args[:3]):
+                    rgb = [float(v) for v in args[:3]]
+                    if any(v > 1 for v in rgb):          # 0..255
+                        rgb = [v / 255 for v in rgb]
+                    c = "#" + "".join(f"{round(max(0, min(1, v)) * 255):02x}" for v in rgb)
+                else:
+                    c = None
+                if not c:
+                    return False
+                apply({"layers": {i: {"color": c}}}); return True
             if key == "on":
                 if i == 0:
                     return False            # layer A is always on
