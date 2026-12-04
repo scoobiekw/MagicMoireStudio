@@ -1,0 +1,85 @@
+# Builds "Magic Moire Studio.app" on GitHub's Macs and attaches it to the release:
+#   MagicMoireStudio-mac-arm64.zip   (Apple Silicon)
+#   MagicMoireStudio-mac-x86_64.zip  (Intel)
+# The names matter: the in-app updater looks for a .zip with "mac" and the
+# Mac's architecture in its name.
+#
+# Runs when a release is published. To add the Mac zips to an existing release,
+# run it by hand: Actions -> Mac release builds -> Run workflow, and give the tag.
+name: Mac release builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach to (e.g. v1.3.0)
+        required: true
+
+permissions:
+  contents: write          # upload release assets
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15         # Apple Silicon
+            arch: arm64
+          - runner: macos-15-intel   # Intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      ZIP: MagicMoireStudio-mac-${{ matrix.arch }}.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Use the newest build script
+        # so older tags (built before CI existed) build the same way
+        run: |
+          git fetch --depth=1 origin "${{ github.sha }}"
+          git checkout FETCH_HEAD -- build_mac.sh
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the app
+        run: |
+          chmod +x build_mac.sh
+          SKIP_GL_CHECK=1 PYTHON=python ./build_mac.sh
+
+      - name: Check it is built for ${{ matrix.arch }}
+        run: |
+          exe="dist/Magic Moire Studio.app/Contents/MacOS/Magic Moire Studio"
+          file "$exe"
+          file "$exe" | grep -q "${{ matrix.arch }}"
+
+      - name: Smoke test (the app starts and serves its page)
+        run: |
+          mkdir -p "$RUNNER_TEMP/cfg"
+          echo '{"osc_enabled": false, "check_updates": false}' > "$RUNNER_TEMP/cfg/settings.json"
+          PORT=8799 MOIRE_CONFIG_DIR="$RUNNER_TEMP/cfg" MOIRE_NO_BROWSER=1 \
+            "dist/Magic Moire Studio.app/Contents/MacOS/Magic Moire Studio" --no-browser &
+          pid=$!
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8799/api/config > config.json; then break; fi
+            sleep 1
+          done
+          kill $pid || true
+          cat config.json
+          grep -q '"version"' config.json
+
+      - name: Zip
+        # ditto keeps the bundle's symlinks and permissions, which plain zip can break
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/Magic Moire Studio.app" "$ZIP"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$ZIP" --clobber --repo "$GITHUB_REPOSITORY"

@@ -8,6 +8,8 @@
 #                                          static build (e.g. from osxexperts.net or
 #                                          evermeet.cx), not Homebrew's, which needs
 #                                          Homebrew's libraries to run.
+#   SKIP_GL_CHECK=1 ./build_mac.sh         skip the OpenGL / Syphon check (CI machines
+#                                          have no GPU; the app is built the same)
 #
 # Needs Python 3.10+ (python.org installer or Homebrew) and macOS 12+.
 # Builds for the Mac you run it on (Apple Silicon or Intel).
@@ -23,6 +25,10 @@ source .venv-mac/bin/activate
 python -m pip install --upgrade pip >/dev/null
 python -m pip install numpy pillow moderngl glcontext "syphon-python[numpy]" pyinstaller
 
+if [ -n "${SKIP_GL_CHECK:-}" ]; then
+  echo "==> Skipping the OpenGL and Syphon check"
+  python -c 'import moderngl, syphon; print("moderngl and syphon import OK")'
+else
 echo "==> Checking OpenGL and Syphon"
 python - <<'EOF'
 import moderngl, syphon
@@ -33,6 +39,7 @@ s = syphon.SyphonMetalServer("Magic Moire Studio build check")
 s.stop()
 print("Syphon: OK")
 EOF
+fi
 
 COMMON=(--noconfirm --windowed
         --osx-bundle-identifier com.magicmoirestudio.app
