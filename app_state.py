@@ -12,8 +12,8 @@ REPO = "scoobiekw/MagicMoireMaker"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
 DEFAULT_LAYERS = [
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0},
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0, "on": True},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0, "on": True},
 ]
 
 DEFAULT_STATE = {
@@ -32,10 +32,10 @@ RANGES = {
 CHOICES = {
     "mode": ["union", "xor", "intersect"],
     "background": ["transparent", "white"],
-    "codec": ["hap", "prores"],
+    "codec": ["hap", "prores", "png"],
     "duration_mode": ["loop", "fixed"],
 }
-LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y")
+LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on")
 
 
 def _clamp(v, lo, hi):
@@ -88,6 +88,8 @@ class StateStore:
                     L["kind"] = lp["kind"]
                     if "count" not in lp and "count" in self.patterns[L["kind"]]:
                         L["count"] = self.patterns[L["kind"]]["count"]
+                if "on" in lp and i > 0:       # layer A is always on
+                    L["on"] = bool(lp["on"])
                 for k, (lo, hi) in RANGES.items():
                     if k in lp:
                         try:
@@ -130,6 +132,8 @@ class StateStore:
         """what: 'all', 0 or 1 (a layer), or (layer, key)."""
         if what == "all":
             return self.apply({"layers": copy.deepcopy(DEFAULT_LAYERS), "mode": "union"}, source)
+        if isinstance(what, tuple) and what[1] == "on":
+            return self.apply({"layers": {what[0]: {"on": True}}}, source)
         if isinstance(what, tuple):
             i, k = what
             v = DEFAULT_LAYERS[i][k]

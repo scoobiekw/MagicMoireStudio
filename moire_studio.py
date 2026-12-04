@@ -222,7 +222,10 @@ def loop_seconds(layers):
     """Smallest T>0 where every spinning layer is back to an identical look."""
     T = None
     parts = []
-    for L in layers:
+    for i, L in enumerate(layers):
+        if i > 0 and not L.get("on", True):   # a hidden layer doesn't affect the loop
+            parts.append(None)
+            continue
         speed = Fraction(str(L["spin"])).limit_denominator(1000)
         sym = symmetry(L["kind"], L.get("count", 1))
         if speed == 0 or sym == 0:
@@ -266,13 +269,62 @@ def combine(a, b, mode):
     return a + b - a * b
 
 
+def active_layers(layers):
+    """Layer A always; later layers only when switched on."""
+    return [L for i, L in enumerate(layers) if i == 0 or L.get("on", True)]
+
+
+def render_frame(layers, canvases, size, t, mode):
+    """Alpha (0..1 float) of one frame at time t."""
+    fr = []
+    for L, (img, big, ox, oy) in zip(layers, canvases):
+        ang = float(L.get("angle", 0)) + float(L["spin"]) * t
+        fr.append(layer_frame(img, big, ox, oy, size, ang))
+    a = fr[0] if len(fr) == 1 else combine(fr[0], fr[1], mode)
+    return np.clip(a, 0, 1)
+
+
+def _unique_path(base, ext):
+    """RENDER_DIR/base.ext, adding _2, _3... rather than overwriting."""
+    out, n = os.path.join(RENDER_DIR, base + ext), 2
+    while os.path.exists(out):
+        out = os.path.join(RENDER_DIR, f"{base}_{n}{ext}")
+        n += 1
+    return out
+
+
+def _base_name(layers):
+    kinds = "_".join(L["kind"] for L in layers)
+    return f"moire_{kinds}_{time.strftime('%Y%m%d_%H%M%S')}"
+
+
+def export_png(params, t):
+    """Save the frame at time t as a PNG. Returns its path."""
+    size = max(64, int(params["size"]))
+    layers = active_layers(params["layers"])
+    T, _ = loop_seconds(params["layers"])
+    if T:
+        t = float(t) % T          # same point in the loop the preview shows
+    canv = [layer_canvas(L, size) for L in layers]
+    a8 = (render_frame(layers, canv, size, float(t), params.get("mode", "union")) * 255 + 0.5).astype(np.uint8)
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    out = _unique_path(_base_name(layers) + f"_t{float(t):.2f}s", ".png")
+    if params.get("background", "transparent") == "transparent":
+        rgba = np.zeros((size, size, 4), np.uint8)
+        rgba[..., 3] = a8
+        Image.fromarray(rgba, "RGBA").save(out, optimize=True)
+    else:
+        Image.fromarray(255 - a8, "L").save(out, optimize=True)
+    return out
+
+
 def run_render(params):
     try:
         size = max(64, int(params["size"]) // 4 * 4)  # HAP needs multiples of 4
         if not FFMPEG:
             raise RuntimeError("ffmpeg not found. Put ffmpeg.exe next to MoireStudio.exe or add it to PATH.")
         fps = float(params["fps"])
-        layers = params["layers"]
+        layers = active_layers(params["layers"])
         mode = params.get("mode", "union")
         codec = params.get("codec", "hap")
         bg = params.get("background", "transparent")
@@ -287,17 +339,20 @@ def run_render(params):
         nframes = max(1, round(T * fps))
 
         os.makedirs(RENDER_DIR, exist_ok=True)
-        stamp = time.strftime("%Y%m%d_%H%M%S")
-        name = f"moire_{layers[0]['kind']}_{layers[1]['kind']}_{stamp}.mov"
-        out = os.path.join(RENDER_DIR, name)
-        n = 2
-        while os.path.exists(out):  # never overwrite an earlier render
-            out = os.path.join(RENDER_DIR, name[:-4] + f"_{n}.mov")
-            n += 1
+        alpha = bg == "transparent"
+        if codec == "png":   # numbered PNG frames in a folder of their own
+            out = _unique_path(_base_name(layers), "")
+            os.makedirs(out)
+            target = os.path.join(out, "frame_%05d.png")
+            venc = ["-c:v", "png", "-pix_fmt", "rgba" if alpha else "gray"]
+        else:
+            out = _unique_path(_base_name(layers), ".mov")
+            target = out
         name = os.path.basename(out)
 
-        alpha = bg == "transparent"
-        if codec == "prores":
+        if codec == "png":
+            pass
+        elif codec == "prores":
             venc = ["-c:v", "prores_ks", "-profile:v", "4444" if alpha else "3",
                     "-pix_fmt", "yuva444p10le" if alpha else "yuv422p10le", "-vendor", "apl0"]
         else:
@@ -305,7 +360,7 @@ def run_render(params):
         cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
                "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "gray",
                "-s", f"{size}x{size}", "-r", f"{fps}", "-i", "-",
-               *venc, out]
+               *venc, target]
 
         with job_lock:
             job.update(state="preparing", progress=0, message="Rendering pattern layers…", output=None)
@@ -318,16 +373,17 @@ def run_render(params):
             if cancel_flag.is_set():
                 proc.stdin.close()
                 proc.kill()
-                os.remove(out) if os.path.exists(out) else None
+                proc.wait()
+                if codec == "png":
+                    import shutil
+                    shutil.rmtree(out, ignore_errors=True)   # the folder we created
+                elif os.path.exists(out):
+                    os.remove(out)
                 with job_lock:
                     job.update(state="idle", message="Cancelled.")
                 return
             t = i * T / nframes  # frame nframes == frame 0, so the loop is seamless
-            fr = []
-            for L, (img, big, ox, oy) in zip(layers, canv):
-                ang = float(L.get("angle", 0)) + float(L["spin"]) * t
-                fr.append(layer_frame(img, big, ox, oy, size, ang))
-            a = np.clip(combine(fr[0], fr[1], mode), 0, 1)
+            a = render_frame(layers, canv, size, t, mode)
             a8 = (a * 255 + 0.5).astype(np.uint8)
             if alpha:
                 rgba[..., 3] = a8
@@ -345,7 +401,8 @@ def run_render(params):
             raise RuntimeError("ffmpeg failed: " + err[-400:])
         with job_lock:
             job.update(state="done", progress=1,
-                       message=f"Saved {name} ({nframes} frames, {T:.2f}s)", output=out)
+                       message=(f"Saved {nframes} PNG frames ({T:.2f}s) in folder {name}" if codec == "png"
+                                else f"Saved {name} ({nframes} frames, {T:.2f}s)"), output=out)
     except Exception as e:  # report to UI
         with job_lock:
             job.update(state="error", message=str(e))
@@ -384,6 +441,7 @@ store = StateStore(PATTERNS, on_change=(lambda st: live.update(st)) if live else
 osc = OscControl(store, PATTERNS, {
     "render": lambda: start_render(store.snapshot()["state"]),
     "cancel": cancel_flag.set,
+    "png": lambda: (lambda snap: export_png(snap["state"], snap["state"]["t"]))(store.snapshot()),
 })
 updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MoireStudio/{APP_VERSION}")
 
@@ -462,6 +520,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/render":
             err = start_render(body)
             return self._json({"error": err}, 409) if err else self._json({"ok": True})
+        if u.path == "/api/png":
+            try:
+                path = export_png(body.get("state", body), float(body.get("t", 0)))
+            except Exception as e:
+                return self._json({"error": f"PNG export failed: {e}"}, 500)
+            return self._json({"ok": True, "path": path, "name": os.path.basename(path)})
         if u.path == "/api/state":
             if body.get("state", {}).get("enabled") and not live:
                 return self._json({"error": LIVE_ERROR}, 503)

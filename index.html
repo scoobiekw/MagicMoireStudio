@@ -49,6 +49,10 @@
   .update { border-color:var(--ok); color:var(--text); }
   a { color:var(--accent); }
   .version { color:var(--dim); font-size:12px; margin-top:10px; }
+  .layerOn { display:flex; gap:8px; align-items:center; margin:-2px 0 6px; color:var(--text); }
+  .offNote { display:none; color:var(--dim); margin-top:10px; }
+  .layerOff .layerBody { display:none; }
+  .layerOff .offNote { display:block; }
 </style>
 </head>
 <body>
@@ -81,6 +85,7 @@
     <select id="codec">
       <option value="hap">HAP / HAP Alpha (Resolume)</option>
       <option value="prores">ProRes 4444</option>
+      <option value="png">PNG sequence (numbered frames in a folder)</option>
     </select>
     <div class="row">
       <div><label>Size (px)</label><input type="number" id="size" value="2160" min="256" max="4096" step="4"></div>
@@ -99,6 +104,7 @@
     <div class="btns">
       <button class="primary" id="render">Render MOV</button>
       <button id="cancel" disabled>Cancel</button>
+      <button id="savePng" title="Save the frame shown in the preview as a PNG at the output size">Save PNG frame</button>
       <button id="openFolder">Open renders folder</button>
     </div>
     <div class="bar"><div id="progress"></div></div>
@@ -165,6 +171,9 @@ function slider(id, label, step, value) {
 function buildLayer(L, idx, host) {
   const opts = Object.entries(PATTERNS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
   const box = el(`<div><h2>Layer ${"AB"[idx]} <span style="text-transform:none;letter-spacing:0">· OSC /moire/${"ab"[idx]}/…</span></h2>
+    ${idx > 0 ? `<label class="layerOn"><input type="checkbox" data-on checked> Show layer ${"AB"[idx]}</label>
+      <div class="offNote">Layer ${"AB"[idx]} is hidden. Only layer A is shown, rendered and sent live, and the loop length comes from layer A alone.</div>` : ""}
+    <div class="layerBody">
     <label>Pattern</label><select data-k="kind">${opts}</select>
     ${slider("period", "Spacing (px at output size)", 1, L.period)}
     ${slider("duty", "Line weight", 0.01, L.duty)}
@@ -173,6 +182,7 @@ function buildLayer(L, idx, host) {
     ${slider("angle", "Start angle (°)", 0.5, L.angle)}
     ${slider("x", "Offset X (px)", 1, L.x)}
     ${slider("y", "Offset Y (px)", 1, L.y)}
+    </div>
   </div>`);
   host.appendChild(box);
   box.querySelector('[data-k="kind"]').value = L.kind;
@@ -204,6 +214,15 @@ function buildLayer(L, idx, host) {
   };
   const syncInputs = k => box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { if (i.tagName !== "SELECT") i.value = L[k]; });
 
+  const onBox = box.querySelector("[data-on]");
+  const setOn = on => {
+    L.on = on;
+    if (onBox) onBox.checked = on;
+    box.classList.toggle("layerOff", !on);
+    scheduleLoop();
+    pushState();
+  };
+  if (onBox) onBox.addEventListener("change", () => setOn(onBox.checked));
   box.addEventListener("input", e => {
     const k = e.target.dataset.k; if (!k) return;
     if (k === "kind") return set("kind", e.target.value);
@@ -215,7 +234,7 @@ function buildLayer(L, idx, host) {
     if (e.target.type === "range" && e.target.dataset.k) set(e.target.dataset.k, defaultOf(e.target.dataset.k));
   });
   showCount();
-  L.ui = { set };
+  L.ui = { set, setOn };
 }
 
 function outSize() { return Math.max(256, parseInt($("size").value) || 2160); }
@@ -240,7 +259,8 @@ async function updateLoop() {
   loopT = r.seconds;
   const fps = parseFloat($("fps").value);
   const fmt = v => v == null ? "static (no repeat)" : `${v.toFixed(3)} s`;
-  let html = `A repeats every <b>${fmt(r.layers[0])}</b><br>B repeats every <b>${fmt(r.layers[1])}</b><br>`;
+  const bOff = layers[1] && layers[1].on === false;
+  let html = `A repeats every <b>${fmt(r.layers[0])}</b><br>B ${bOff ? "<b>hidden</b>" : `repeats every <b>${fmt(r.layers[1])}</b>`}<br>`;
   if (loopT == null) html += `Nothing spins, so there is no loop: use a fixed length.`;
   else {
     html += `Seamless loop: <b>${loopT.toFixed(3)} s</b> = <b>${Math.round(loopT * fps)}</b> frames @ ${fps} fps`;
@@ -249,7 +269,7 @@ async function updateLoop() {
   $("loopInfo").innerHTML = html;
 }
 function payloadLayers() {
-  return layers.map(L => Object.fromEntries(LAYER_KEYS.map(k => [k, L[k]])));
+  return layers.map((L, i) => ({ ...Object.fromEntries(LAYER_KEYS.map(k => [k, L[k]])), on: i === 0 || L.on !== false }));
 }
 
 // ------------------------------------------------- state sync with the server
@@ -277,6 +297,7 @@ function applyRemote(s, adoptTime) {
     s.layers.forEach((rl, i) => {
       const L = layers[i];
       if (rl.kind !== L.kind) L.ui.set("kind", rl.kind);
+      if (i > 0 && (rl.on !== false) !== (L.on !== false)) L.ui.setOn(rl.on !== false);
       for (const k of LAYER_KEYS) if (k !== "kind" && rl[k] !== L[k]) L.ui.set(k, rl[k]);
     });
     const sizeBefore = outSize();
@@ -286,6 +307,7 @@ function applyRemote(s, adoptTime) {
       if ($(id).value !== v) $(id).value = v;
     }
     $("wrap").className = "canvas-wrap " + s.background;
+    renderLabel();
     if (outSize() !== sizeBefore) layers.forEach(loadPattern);
     $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
     if (s.enabled) pollLive();
@@ -323,7 +345,7 @@ function draw() {
   ctx.clearRect(0, 0, PREVIEW, PREVIEW);
   const s = PREVIEW / outSize(), mode = $("mode").value;
   layers.forEach((L, i) => {
-    if (!L.img) return;
+    if (!L.img || (i > 0 && L.on === false)) return;
     ctx.globalCompositeOperation = i === 0 ? "source-over" : (mode === "xor" ? "xor" : mode === "intersect" ? "source-in" : "source-over");
     ctx.setTransform(1, 0, 0, 1, PREVIEW / 2 + L.x * s, PREVIEW / 2 + L.y * s);
     ctx.rotate((L.angle + L.spin * t) * Math.PI / 180);
@@ -349,18 +371,31 @@ $("quit").onclick = async () => {
   document.body.innerHTML = '<p style="padding:40px;font-size:16px">Moire Studio has quit. You can close this tab.</p>';
 };
 
+const renderLabel = () => { $("render").textContent = $("codec").value === "png" ? "Render PNG frames" : "Render MOV"; };
+$("codec").addEventListener("change", renderLabel);
+$("savePng").onclick = async () => {
+  $("savePng").disabled = true;
+  setStatus("Saving PNG…");
+  const span = loopT || parseFloat($("duration").value) || 10;
+  const r = await fetch("/api/png", { method: "POST", body: JSON.stringify({ state: collectState(false), t: t % span }) })
+    .then(r => r.json()).catch(e => ({ error: String(e) }));
+  $("savePng").disabled = false;
+  if (r.error) setStatus(r.error, true); else setStatus(`Saved ${r.name}
+${r.path}`);
+};
 $("render").onclick = async () => {
   const r = await fetch("/api/render", { method: "POST", body: JSON.stringify(collectState(false)) });
   if (!r.ok) { setStatus((await r.json()).error, true); return; }
   poll();
 };
 function setStatus(msg, err) { $("status").textContent = msg || ""; $("status").className = "status" + (err ? " error" : ""); }
-let busyWas = false;
+let busyWas = false, lastJobMsg = null;
 async function poll() {
   const j = await fetch("/api/status").then(r => r.json()).catch(() => null);
   if (!j) return setTimeout(poll, 2000);
   $("progress").style.width = (j.progress * 100).toFixed(1) + "%";
-  setStatus(j.message + (j.output ? `\n${j.output}` : ""), j.state === "error");
+  const msg = j.message + (j.output ? `\n${j.output}` : "");
+  if (msg !== lastJobMsg) { setStatus(msg, j.state === "error"); lastJobMsg = msg; }  // don't wipe other messages
   const busy = j.state === "preparing" || j.state === "rendering";
   $("render").disabled = busy; $("cancel").disabled = !busy;
   busyWas = busy;

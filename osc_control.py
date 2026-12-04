@@ -10,6 +10,7 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/a/spin        f     degrees per second, + = clockwise
     /moire/a/angle       f     start angle, degrees
     /moire/a/x, /y       f     offset in px
+    /moire/b/on          i|f   1/0 show or hide layer B (no argument toggles)
     /moire/a/<param>/norm f    0..1 mapped onto the range
     /moire/a/<param>/reset     reset one value;  /moire/a/reset  resets the layer
     /moire/mode          s|i   union | xor | intersect   (0, 1, 2)
@@ -21,7 +22,8 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/live/flip     i|f   1/0
     /moire/size          i     output size in px
     /moire/fps           f
-    /moire/render              start a MOV render with the current settings
+    /moire/render              start a render (MOV or PNG sequence) with the current settings
+    /moire/png                 save the current frame as a PNG
     /moire/cancel              cancel the render
     /moire/reset               reset both layers and blend mode
 """
@@ -38,7 +40,7 @@ ADDRESS_HELP = [l.strip() for l in __doc__.splitlines() if l.strip().startswith(
 LAYER_ALIASES = {"a": 0, "1": 0, "b": 1, "2": 1}
 PARAM_ALIASES = {"pattern": "kind", "kind": "kind", "spacing": "period", "period": "period",
                  "weight": "duty", "duty": "duty", "count": "count", "spin": "spin",
-                 "angle": "angle", "x": "x", "y": "y"}
+                 "angle": "angle", "x": "x", "y": "y", "on": "on", "enable": "on", "show": "on"}
 
 
 # ------------------------------------------------------------------- parsing ---
@@ -197,6 +199,11 @@ class OscControl:
             mod = rest[1] if len(rest) > 1 else None
             if mod == "reset":
                 self.store.reset((i, key), "osc"); return True
+            if key == "on":
+                if i == 0:
+                    return False            # layer A is always on
+                cur = st["layers"][i].get("on", True)
+                apply({"layers": {i: {"on": _truthy(arg, cur)}}}); return True
             if key == "kind":
                 if isinstance(arg, str):
                     kind = arg if arg in self.pattern_keys else None

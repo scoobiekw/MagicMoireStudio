@@ -236,6 +236,8 @@ class LiveOutput:
 
                 # (Re)build pattern textures off-thread; keep showing the old one meanwhile.
                 for i, L in enumerate(P["layers"][:2]):
+                    if i == 1 and not L.get("on", True):
+                        continue
                     key = (L["kind"], float(L["period"]), float(L["duty"]), int(L.get("count", 1)),
                            int(round(L.get("x", 0))), int(round(L.get("y", 0))), size)
                     if tex[i] and tex[i][0] == key:
@@ -264,12 +266,12 @@ class LiveOutput:
                     prog["bigA"].value = float(tex[0][2])
                     prog["offA"].value = (float(LA.get("x", 0)), float(LA.get("y", 0)))
                     prog["angA"].value = math.radians(float(LA.get("angle", 0)) + float(LA["spin"]) * t_now)
-                    if tex[1]:
+                    if tex[1] and LB.get("on", True):
                         tex[1][1].use(1)
                         prog["bigB"].value = float(tex[1][2])
                         prog["offB"].value = (float(LB.get("x", 0)), float(LB.get("y", 0)))
                         prog["angB"].value = math.radians(float(LB.get("angle", 0)) + float(LB["spin"]) * t_now)
-                    prog["hasB"].value = 1 if tex[1] else 0
+                    prog["hasB"].value = 1 if tex[1] and LB.get("on", True) else 0
                     prog["W"].value = float(size)
                     prog["mode"].value = {"xor": 1, "intersect": 2}.get(P.get("mode"), 0)
                     prog["bg"].value = 0 if P.get("background", "transparent") == "transparent" else 1
