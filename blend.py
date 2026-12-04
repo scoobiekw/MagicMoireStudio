@@ -5,6 +5,10 @@ The same maths runs in three places so they always agree:
   * the live Spout/Syphon output (GL)   - fragment_shader(webgl=False)
   * MOV / PNG renders (NumPy)           - blend_np()
 
+The patterns themselves are drawn by moire_studio.render_pattern() for all three, and
+again in GLSL by the Resolume plugin (resolume/MoirePattern.frag, one layer, no blend):
+a pattern change goes in both. tests/test_resolume_shader.py compares them.
+
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the
 layers overlap, then the result is composited source-over.

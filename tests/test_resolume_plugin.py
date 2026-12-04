@@ -1,0 +1,105 @@
+"""Resolume plugin seam: the built MoirePattern plugin, driven through its FFGL entry
+point (plugMain) the way Resolume does, must draw what the app draws.
+
+Needs the built plugin (cmake --build build/resolume --config Release, or set
+MOIRE_FFGL_PLUGIN) and an OpenGL 4.1 context, so it skips on CI."""
+import ctypes
+import os
+import struct
+import sys
+import tempfile
+
+import numpy as np
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())
+
+moderngl = pytest.importorskip("moderngl")
+import moire_studio  # noqa: E402
+
+PLUGIN = os.environ.get("MOIRE_FFGL_PLUGIN") or os.path.join(ROOT, "build", "resolume", "Release", "MoirePattern.dll")
+FF_GET_INFO, FF_INITIALISE_V2, FF_DEINITIALISE = 0, 34, 2
+FF_GET_NUM_PARAMETERS, FF_SET_PARAMETER = 4, 8
+FF_PROCESS_OPENGL, FF_INSTANTIATE_GL, FF_DEINSTANTIATE_GL = 17, 18, 19
+PARAM = {"Pattern": 0, "Spacing": 1, "Weight": 2, "Count": 3, "Spin": 4, "Angle": 5,
+         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Background": 11}
+
+
+class Host:
+    """The few FFGL host calls Resolume makes to draw a source."""
+
+    def __init__(self, path, width, height):
+        self.ctx = moderngl.create_standalone_context(require=410)
+        self.fbo = self.ctx.simple_framebuffer((width, height), components=4)
+        self.fbo.use()
+        self.width, self.height = width, height
+        self.main = ctypes.CDLL(path).plugMain
+        self.main.restype = ctypes.c_void_p
+        self.main.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+        assert self.result(FF_INITIALISE_V2) == 0                   # FF_SUCCESS
+        self._viewport = (ctypes.c_uint32 * 4)(0, 0, width, height)
+        self.instance = self.main(FF_INSTANTIATE_GL, ctypes.addressof(self._viewport), None)
+        assert self.instance, "InstantiateGL failed (shader didn't compile?)"
+
+    def call(self, code, arg=None, instance=None):
+        return self.main(code, arg, instance) or 0
+
+    def result(self, code, arg=None, instance=None):
+        """A UIntValue result: the low 32 bits of the returned FFMixed union."""
+        return self.call(code, arg, instance) & 0xFFFFFFFF
+
+    def set(self, name, value):
+        # SetParameterStruct: uint32 index, then an 8-byte FFMixed holding the float's bits
+        buf = ctypes.create_string_buffer(struct.pack("<I4xf4x", PARAM[name], float(value)))
+        assert self.result(FF_SET_PARAMETER, ctypes.addressof(buf), self.instance) == 0
+
+    def draw(self):
+        """One frame, as uint8 RGBA, top row first."""
+        self.fbo.use()
+        self.fbo.clear()
+        gl = struct.pack("<I4xQI4x", 0, 0, self.fbo.glo)           # no inputs, null array, host FBO
+        buf = ctypes.create_string_buffer(gl)
+        assert self.result(FF_PROCESS_OPENGL, ctypes.addressof(buf), self.instance) == 0
+        self.ctx.finish()
+        rgba = np.frombuffer(self.fbo.read(components=4), np.uint8).reshape(self.height, self.width, 4)
+        return rgba[::-1]
+
+    def close(self):
+        self.main(FF_DEINSTANTIATE_GL, None, self.instance)
+        self.call(FF_DEINITIALISE)
+        self.ctx.release()
+
+
+@pytest.fixture
+def host():
+    if not os.path.exists(PLUGIN):
+        pytest.skip(f"plugin not built: {PLUGIN}")
+    try:
+        h = Host(PLUGIN, 256, 256)
+    except moderngl.Error as e:
+        pytest.skip(f"no OpenGL 4.1 context: {e}")
+    yield h
+    h.close()
+
+
+def test_plugin_describes_itself_as_a_moire_pattern_source(host):
+    info = ctypes.string_at(host.call(FF_GET_INFO), 32)
+    assert info[8:12] == b"MMSP"
+    assert info[12:28].rstrip(b"\0") == b"Moire Pattern"
+    assert struct.unpack_from("<I", info, 28)[0] == 1           # FF_SOURCE
+    assert host.result(FF_GET_NUM_PARAMETERS) == len(PARAM)
+
+
+def test_plugin_draws_the_apps_pattern(host):
+    for name, value in {"Pattern": 2, "Spacing": 24, "Weight": 0.5, "Count": 12, "Spin": 0, "Angle": 0,
+                        "OffsetX": 0, "OffsetY": 0, "Color": 1, "Color_green": 1, "Color_blue": 1,
+                        "Background": 1}.items():                    # white concentric circles on black
+        host.set(name, value)
+
+    frame = host.draw()
+
+    app = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
+    assert (frame[..., 3] == 255).all()                             # opaque black background
+    assert np.abs(frame[..., 0] / 255.0 - app).mean() < 0.01

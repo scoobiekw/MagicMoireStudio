@@ -1,0 +1,73 @@
+// "Moire Pattern": one Magic Moire Studio pattern layer as a Resolume (FFGL 2) source.
+// Put it on two layers and blend them in Resolume (Difference, Multiply...) for moire.
+//
+// The drawing is all in MoirePattern.frag (embedded at build time as kMoirePatternFrag);
+// this file declares the parameters and turns Spin into a rotation each frame.
+#include <FFGLSDK.h>
+#include <cmath>
+#include "MoirePatternFrag.h"
+
+using namespace ffglqs;
+
+namespace
+{
+// Same order as PATTERNS in moire_studio.py: the shader switches on this index.
+const std::vector< ParamOption::Option > kPatterns = {
+	{ "Parallel lines", 0 }, { "Wavy lines", 1 }, { "Concentric circles", 2 }, { "Zone plate", 3 },
+	{ "Radial lines", 4 }, { "Spiral", 5 }, { "Log spiral", 6 }, { "Polar grid", 7 },
+	{ "Square grid", 8 }, { "Triangle grid", 9 }, { "Checkerboard", 10 }, { "Dot grid (square)", 11 },
+	{ "Dot grid (hex)", 12 }, { "Concentric squares", 13 }, { "Concentric diamonds", 14 },
+	{ "Concentric hexagons", 15 }, { "Hyperbolic (x*y)", 16 },
+};
+const int kRadial = 4;
+}
+
+class MoirePattern : public Source
+{
+public:
+	MoirePattern()
+	{
+		SetFragmentShader( kMoirePatternFrag );
+		Add( ParamOption::Create( "Pattern", kPatterns, kRadial ) );
+		Add( ParamRange::Create( "Spacing", 84.0f, { 6.0f, 600.0f } ), "Spacing (px)" );
+		Add( ParamRange::Create( "Weight", 0.5f, { 0.05f, 0.95f } ), "Line weight" );
+		Add( ParamRange::CreateInteger( "Count", 36, { 1, 180 } ), "Count (rays/arms)" );
+		spin = ParamRange::Create( "Spin", 4.0f, { -90.0f, 90.0f } );
+		Add( spin, "Spin (deg/s)" );
+		angle = ParamRange::Create( "Angle", 0.0f, { -180.0f, 180.0f } );
+		Add( angle, "Start angle" );
+		Add( ParamRange::Create( "OffsetX", 0.0f, { -1.0f, 1.0f } ), "Offset X" );
+		Add( ParamRange::Create( "OffsetY", 0.0f, { -1.0f, 1.0f } ), "Offset Y" );
+		// Colour as three params the quickstart sends as one vec3 "Color" (white by default)
+		AddParam( Param::Create( "Color", FF_TYPE_RED, 1.0f ) );
+		AddParam( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ) );
+		AddParam( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ) );
+		Add( ParamOption::Create( "Background", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } ) );
+	}
+
+	void Update() override
+	{
+		// Accumulate spin so changing its speed doesn't make the pattern jump.
+		spun = std::fmod( spun + (double)spin->GetValue() * deltaTime, 360.0 );
+		double degrees = angle->GetValue() + spun;
+		shader.Set( "Rotation", (float)( degrees * 3.14159265358979 / 180.0 ) );
+	}
+
+private:
+	template< typename P >
+	void Add( std::shared_ptr< P > param, const char* displayName = nullptr )
+	{
+		unsigned int index = (unsigned int)params.size();
+		AddParam( param );
+		if( displayName )
+			SetParamDisplayName( index, displayName, false );
+	}
+
+	std::shared_ptr< ParamRange > spin, angle;
+	double spun = 0.0;
+};
+
+static PluginInstance plugin = Source::CreatePlugin< MoirePattern >( {
+	"MMSP",         // unique 4-character plugin ID
+	"Moire Pattern" // name shown in Resolume's Sources list (max 16 characters)
+} );
