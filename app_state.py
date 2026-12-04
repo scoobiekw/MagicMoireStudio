@@ -174,6 +174,11 @@ def config_dir():
 DEFAULT_SETTINGS = {
     "osc_enabled": True,
     "osc_port": 9000,
+    "osc_feedback": False,           # send state changes back to controllers
+    "osc_feedback_host": "",         # fixed target, e.g. a TouchDesigner machine
+    "osc_feedback_port": 9001,       # TouchOSC's usual receive port
+    "osc_feedback_reply": True,      # also send to whichever IP last sent us OSC
+    "osc_feedback_echo": False,      # send a change back to the controller that made it
     "update_source": DEFAULT_UPDATE_SOURCE,   # "github:owner/repo" or a URL to a JSON manifest
     "check_updates": True,
 }
@@ -195,7 +200,7 @@ class Settings:
         for k, v in patch.items():
             if k not in DEFAULT_SETTINGS:
                 continue
-            if k == "osc_port":
+            if k in ("osc_port", "osc_feedback_port"):
                 v = int(_clamp(int(v), 1024, 65535))
             elif isinstance(DEFAULT_SETTINGS[k], bool):
                 v = bool(v)

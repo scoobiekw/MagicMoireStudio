@@ -416,23 +416,43 @@ def start_render(params):
 from blend import MODE_LABELS, blend_np, fragment_shader
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore, config_dir
 from osc_control import OscControl
+from osc_feedback import OscFeedback
 from updater import Updater
 from presets import KINDS, MissingPreset, PresetStore
 
 settings = Settings()
 presets = PresetStore(os.path.join(config_dir(), "presets.json"))
-store = StateStore(PATTERNS, on_change=(lambda st: live.update(st)) if live else None)
+store = StateStore(PATTERNS)
+feedback = OscFeedback(list(PATTERNS), lambda: store.snapshot()["state"], presets)
+
+
+def _on_change(st):
+    if live:
+        live.update(st)
+    feedback.on_change(st)
+
+
+store.on_change = _on_change
 osc = OscControl(store, PATTERNS, {
     "render": lambda: start_render(store.snapshot()["state"]),
     "cancel": cancel_flag.set,
     "png": lambda: (lambda snap: export_png(snap["state"], snap["state"]["t"]))(store.snapshot()),
-}, presets)
+}, presets, feedback)
 updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MagicMoireStudio/{APP_VERSION}")
+
+
+def configure_feedback(s):
+    feedback.configure(enabled=s["osc_feedback"], host=s["osc_feedback_host"], port=s["osc_feedback_port"],
+                       reply_to_sender=s["osc_feedback_reply"], echo=s["osc_feedback_echo"])
 
 
 def apply_settings(patch):
     old = dict(settings.data)
     new = settings.update(patch)
+    fb_keys = [k for k in new if k.startswith("osc_feedback")]
+    if any(new[k] != old[k] for k in fb_keys):
+        configure_feedback(new)
+        feedback.sync()                  # a new or changed target catches up at once
     if (new["osc_enabled"], new["osc_port"]) != (old["osc_enabled"], old["osc_port"]) or not osc.port:
         if new["osc_enabled"]:
             osc.start(new["osc_port"])
@@ -550,12 +570,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path == "/api/presets/save":
             presets.save(body["kind"], body["name"], store.snapshot()["state"])
+            feedback.presets_changed()
             return self._json({k: presets.names(k) for k in KINDS})
         if u.path == "/api/presets/delete":
             presets.delete(body["kind"], body["name"])
+            feedback.presets_changed()
             return self._json({k: presets.names(k) for k in KINDS})
         if u.path == "/api/presets/import":
-            return self._json({"added": presets.import_(body)})
+            added = presets.import_(body)
+            feedback.presets_changed()
+            return self._json({"added": added})
         if u.path == "/api/presets/recall":
             try:
                 patch = presets.recall(body["kind"], body["name"], body.get("target", "both"), body.get("source"))
@@ -573,6 +597,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     Updater.cleanup_old()
+    configure_feedback(settings.data)
     if settings.data["osc_enabled"]:
         osc.start(settings.data["osc_port"])
     if settings.data["check_updates"] and settings.data["update_source"]:
@@ -604,6 +629,7 @@ if __name__ == "__main__":
     finally:
         cancel_flag.set()
         osc.stop()
+        feedback.close()
         if live:
             live.stop()
         if updater.restart_exe:  # a new version was installed: start it

@@ -10,6 +10,10 @@ import urllib.request
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from osc_control import parse_packet  # noqa: E402
+
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moire_studio.py")
 
 
@@ -94,3 +98,20 @@ def test_recalling_a_missing_preset_is_a_404_with_a_message(app):
 
     assert e.value.code == 404
     assert json.loads(e.value.read()) == {"error": 'No look preset called "Nope".'}
+
+
+def test_slider_moved_on_the_page_reaches_the_feedback_target(app):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rx:
+        rx.bind(("127.0.0.1", 0))
+        rx.settimeout(3)
+        settings = app("/api/settings", {"osc_feedback": True, "osc_feedback_host": "127.0.0.1",
+                                         "osc_feedback_port": rx.getsockname()[1]})["settings"]
+        assert settings["osc_feedback_port"] == rx.getsockname()[1]
+
+        app("/api/state", {"client": "page", "state": {"layers": {"0": {"spin": 45}}}})
+
+        got = {}
+        while got.get("/moire/a/spin") != [pytest.approx(45.0)]:   # may follow a full sync
+            got.update(parse_packet(rx.recv(65536)))
+    assert got["/moire/a/spin"] == [pytest.approx(45.0)]
+    assert app("/api/osc")["feedback"]["sent"] > 0

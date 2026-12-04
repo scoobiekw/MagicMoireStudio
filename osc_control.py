@@ -31,6 +31,7 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/preset/save   s     save the current look under this name
     /moire/output/recall s|i   output preset (size, fps, codec, duration) by name or index
     /moire/output/save   s     save the current output settings under this name
+    /moire/sync                send every value back (needs OSC feedback on)
 """
 import socket
 import struct
@@ -131,9 +132,10 @@ def _truthy(arg, current):
 
 
 class OscControl:
-    def __init__(self, store, patterns, actions, presets=None):
+    def __init__(self, store, patterns, actions, presets=None, feedback=None):
         self.store = store
         self.presets = presets
+        self.feedback = feedback             # OscFeedback, told who is talking to us
         self.pattern_keys = list(patterns)
         self.actions = actions               # {"render": fn, "cancel": fn}
         self.log = deque(maxlen=12)
@@ -168,7 +170,8 @@ class OscControl:
 
     def status(self):
         return {"running": self.sock is not None, "port": self.port, "error": self.error,
-                "log": list(self.log), "addresses": ADDRESS_HELP}
+                "log": list(self.log), "addresses": ADDRESS_HELP,
+                "feedback": self.feedback.status() if self.feedback else None}
 
     def _loop(self, s):
         while self.sock is s:
@@ -180,7 +183,7 @@ class OscControl:
                 break
             try:
                 for addr, args in parse_packet(data):
-                    ok = self.handle(addr, args)
+                    ok = self.handle(addr, args, sender=sender[0])
                     shown = " ".join(f"{a:.3f}" if isinstance(a, float) else str(a) for a in args)
                     self.log.appendleft({"t": time.strftime("%H:%M:%S"), "from": sender[0],
                                          "msg": f"{addr} {shown}".strip(), "ok": ok})
@@ -192,6 +195,8 @@ class OscControl:
         name = args[0]
         if action == "save":
             self.presets.save(kind, str(name), self.store.snapshot()["state"])
+            if self.feedback:
+                self.feedback.presets_changed()
             return True
         if action != "recall":
             return False
@@ -213,7 +218,20 @@ class OscControl:
         return True
 
     # -------------------------------------------------------------- dispatch
-    def handle(self, addr, args):
+    def handle(self, addr, args, sender=None):
+        """Apply one message. `sender` is the controller's IP, so feedback isn't echoed to it."""
+        if not self.feedback:
+            return self._dispatch(addr, args)
+        with self.feedback.incoming(sender, addr):
+            ok = self._dispatch(addr, args)
+        wants_sync = addr.lower().rstrip("/") == "/moire/sync"
+        if sender:
+            self.feedback.seen(sender, sync=wants_sync)
+        elif wants_sync:
+            self.feedback.sync()
+        return ok or wants_sync
+
+    def _dispatch(self, addr, args):
         parts = [p for p in addr.lower().split("/") if p]
         if not parts or parts[0] != "moire":
             return False

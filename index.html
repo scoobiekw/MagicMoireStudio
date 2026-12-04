@@ -157,6 +157,12 @@
     <label class="check"><input type="checkbox" id="oscOn"> Listen for OSC</label>
     <div class="row"><label style="margin:6px 0">UDP port</label><input type="number" id="oscPort" value="9000" min="1024" max="65535" style="width:80px"></div>
     <div class="info" id="oscInfo">…</div>
+    <label class="check"><input type="checkbox" id="fbOn"> Send feedback to controllers</label>
+    <div class="row"><label style="margin:6px 0">Send to host</label><input type="text" id="fbHost" placeholder="optional, e.g. 192.168.1.20" style="flex:1;min-width:0"></div>
+    <div class="row"><label style="margin:6px 0">Send to port</label><input type="number" id="fbPort" value="9001" min="1024" max="65535" style="width:80px"></div>
+    <label class="check"><input type="checkbox" id="fbReply"> Reply to whichever device last sent OSC</label>
+    <label class="check"><input type="checkbox" id="fbEcho"> Echo a change back to the controller that made it</label>
+    <div class="info" id="fbInfo">Off.</div>
     <details><summary>Recent messages</summary><div class="info oscLog" id="oscLog">None yet.</div></details>
     <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
 
@@ -579,7 +585,17 @@ function showOsc(o) {
     ? o.log.map(m => `<div class="${m.ok ? "" : "bad"}">${m.t} ${m.from}  ${m.msg.replace(/</g, "&lt;")}${m.ok ? "" : "  (ignored)"}</div>`).join("")
     : "None yet.";
   if (!$("oscAddr").textContent) $("oscAddr").textContent = o.addresses.join("\n");
+  const f = o.feedback;
+  if (!f || !f.enabled) $("fbInfo").textContent = "Off.";
+  else if (f.error) $("fbInfo").innerHTML = `<span style="color:#ff7a7a">${esc(f.error)}</span>`;
+  else if (!f.resolved) $("fbInfo").innerHTML = `<span style="color:#ff7a7a">Can't find host ${esc(f.host)}</span>`;
+  else $("fbInfo").innerHTML = (f.targets.length ? `Sending to <b>${f.targets.map(esc).join(", ")}</b>`
+    : "Waiting for a controller to send OSC") + ` · ${f.sent} messages sent`;
 }
+const saveFeedback = () => saveSettings({ osc_feedback: $("fbOn").checked, osc_feedback_host: $("fbHost").value,
+  osc_feedback_port: parseInt($("fbPort").value) || 9001, osc_feedback_reply: $("fbReply").checked,
+  osc_feedback_echo: $("fbEcho").checked });
+for (const id of ["fbOn", "fbHost", "fbPort", "fbReply", "fbEcho"]) $(id).onchange = saveFeedback;
 async function pollOsc() {
   const o = await fetch("/api/osc").then(r => r.json()).catch(() => null);
   if (o) showOsc(o);
@@ -632,6 +648,9 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   document.querySelectorAll(".backendName").forEach(e => e.textContent = CFG.backend);
   $("version").textContent = `Magic Moire Studio v${CFG.version}`;
   $("oscOn").checked = CFG.settings.osc_enabled; $("oscPort").value = CFG.settings.osc_port;
+  $("fbOn").checked = CFG.settings.osc_feedback; $("fbHost").value = CFG.settings.osc_feedback_host;
+  $("fbPort").value = CFG.settings.osc_feedback_port; $("fbReply").checked = CFG.settings.osc_feedback_reply;
+  $("fbEcho").checked = CFG.settings.osc_feedback_echo;
   $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
   for (const m of CFG.choices.mode) $("mode").add(new Option(CFG.mode_labels[m] || m, m));
   layers = CFG.defaults.map(d => ({ ...d, img: null }));
