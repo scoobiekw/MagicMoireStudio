@@ -8,7 +8,9 @@ import time
 import urllib.error
 import urllib.request
 
+import numpy as np
 import pytest
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -119,9 +121,13 @@ def test_slider_moved_on_the_page_reaches_the_feedback_target(app):
 
 
 def png_size(path):
-    from PIL import Image
     with Image.open(path) as im:
         return im.size
+
+
+def png_pixels(path):
+    with Image.open(path) as im:
+        return np.asarray(im, np.int16)
 
 
 def test_png_frame_is_saved_at_the_chosen_width_and_height(app):
@@ -133,15 +139,13 @@ def test_png_frame_is_saved_at_the_chosen_width_and_height(app):
 
 
 def test_wide_frame_is_the_middle_band_of_the_square_frame_not_a_stretch(app):
-    import numpy as np
-    from PIL import Image
     app("/api/state", {"client": "test", "state": {
         "background": "white", "layers": {"0": {"kind": "circles", "x": 30, "y": -20}, "1": {"kind": "radial"}}}})
 
     app("/api/state", {"client": "test", "state": {"width": 960, "height": 960}})
-    square = np.asarray(Image.open(app("/api/png", {"t": 0})["path"]), np.int16)
+    square = png_pixels(app("/api/png", {"t": 0})["path"])
     app("/api/state", {"client": "test", "state": {"width": 960, "height": 540}})
-    wide = np.asarray(Image.open(app("/api/png", {"t": 0})["path"]), np.int16)
+    wide = png_pixels(app("/api/png", {"t": 0})["path"])
 
     assert wide.shape[:2] == (540, 960)
     assert np.abs(wide - square[210:750]).max() <= 2
@@ -168,3 +172,16 @@ def test_output_preset_keeps_width_and_height(app):
 
     state = app("/api/state")["state"]
     assert (state["width"], state["height"]) == (1920, 1080)
+
+
+@pytest.mark.parametrize("width, height", [(960, 541), (961, 540)])
+def test_pattern_stays_centred_when_width_and_height_differ_in_odd_or_even(app, width, height):
+    app("/api/state", {"client": "test", "state": {
+        "width": width, "height": height, "background": "white",
+        "layers": {"0": {"kind": "circles", "period": 40}, "1": {"on": False}}}})
+
+    frame = png_pixels(app("/api/png", {"t": 0})["path"])
+
+    assert frame.shape[:2] == (height, width)
+    assert np.abs(frame - frame[::-1]).max() <= 2         # top-bottom mirror
+    assert np.abs(frame - frame[:, ::-1]).max() <= 2      # left-right mirror

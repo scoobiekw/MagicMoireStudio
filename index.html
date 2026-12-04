@@ -321,11 +321,16 @@ function canvasChanged() {
   layers.forEach(loadPattern);
   sizeNote();
 }
+// Say when a render or the live output will be rounded down (HAP 4, ProRes 2, live 4).
 function sizeNote() {
-  const m = { hap: 4, prores: 2 }[$("codec").value];
-  const w = outW(), h = outH();
-  $("sizeNote").textContent = m && (w % m || h % m)
-    ? `${$("codec").value === "hap" ? "HAP" : "ProRes"} needs multiples of ${m}: renders will be ${w - w % m} × ${h - h % m}.` : "";
+  const w = outW(), h = outH(), codec = $("codec").value;
+  const rounded = m => (w % m || h % m) ? `${w - w % m} × ${h - h % m}` : null;
+  const notes = [];
+  const r = rounded(CFG.round_to[codec]);
+  if (r) notes.push(`${CFG.codec_names[codec]} needs multiples of ${CFG.round_to[codec]}: renders will be ${r}.`);
+  const live = rounded(CFG.round_to.live);
+  if (live && $("spoutOn").checked) notes.push(`Live output sends ${live}.`);
+  $("sizeNote").textContent = notes.join(" ");
 }
 
 // Pattern images come from the server at preview scale (same code as the final render).
@@ -398,6 +403,7 @@ function applyRemote(s, adoptTime) {
     renderLabel();
     canvasChanged();
     $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
+    sizeNote();
     if (s.enabled) pollLive();
     playing = s.playing; $("play").textContent = playing ? "Pause" : "Play";
     if (adoptTime) t = s.t;
@@ -511,14 +517,14 @@ $("sizePick").onchange = e => {
   if (!e.target.value) return;
   const [w, h] = e.target.value.split("x");
   $("width").value = w; $("height").value = h; e.target.value = "";
-  canvasChanged(); scheduleLoop(); pushState();
+  canvasChanged(); pushState();
 };
 $("sizeSwap").onclick = () => {
   [$("width").value, $("height").value] = [$("height").value, $("width").value];
   canvasChanged(); pushState();
 };
 for (const id of GLOBALS) $(id).addEventListener("change", () => { scheduleLoop(); pushState(); });
-$("spoutOn").onchange = () => { pushState(); setTimeout(pollLive, 300); };
+$("spoutOn").onchange = () => { sizeNote(); pushState(); setTimeout(pollLive, 300); };
 $("spoutName").onchange = () => pushState();
 $("spoutFlip").onchange = () => pushState();
 // ---------------------------------------------------------------- presets

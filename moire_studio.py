@@ -249,7 +249,7 @@ def layer_canvas(L, width, height):
     ox, oy = int(round(L.get("x", 0))), int(round(L.get("y", 0)))
     reach = math.hypot(width / 2 + abs(ox), height / 2 + abs(oy))
     big = int(math.ceil(reach * 2)) + 4
-    if (big - width) % 2:
+    if (big - width) % 2:       # same odd/even as the frame, so unrotated frames sample pixel centres exactly
         big += 1
     # ref (the frame scale for zone plate etc.) is the long side, so a 1920x1080
     # frame matches the middle of a 1920x1920 one.
@@ -258,10 +258,16 @@ def layer_canvas(L, width, height):
 
 
 def layer_frame(img, big, ox, oy, width, height, angle):
-    rimg = img.rotate(-angle, resample=Image.Resampling.BICUBIC) if angle % 360 else img
-    left = (big - width) // 2 - ox
-    top = (big - height) // 2 - oy
-    return np.asarray(rimg.crop((left, top, left + width, top + height)), np.float32) / 255.0
+    """The width x height frame of a layer_canvas image, turned `angle` degrees clockwise.
+
+    One affine resample (the same mapping as the GPU shader), so the pattern stays
+    exactly centred whether or not width and height are odd."""
+    a = math.radians(angle)
+    c, s = math.cos(a), math.sin(a)
+    x0, y0 = -width / 2 - ox, -height / 2 - oy        # frame's top-left, relative to the layer centre
+    data = (c, s, c * x0 + s * y0 + big / 2, -s, c, -s * x0 + c * y0 + big / 2)
+    out = img.transform((width, height), Image.Transform.AFFINE, data, resample=Image.Resampling.BICUBIC)
+    return np.asarray(out, np.float32) / 255.0
 
 
 def active_layers(layers):
@@ -298,7 +304,9 @@ def canvas_size(params, multiple=1):
     return tuple(max(64, int(params[k])) // multiple * multiple for k in ("width", "height"))
 
 
-ROUND_TO = {"hap": 4, "prores": 2, "png": 1}
+# Renders round width and height down to these multiples; live output always uses 4.
+ROUND_TO = {"hap": 4, "prores": 2, "png": 1, "live": 4}
+CODEC_NAMES = {"hap": "HAP", "prores": "ProRes", "png": "PNG sequence"}
 
 
 def export_png(params, t):
@@ -394,7 +402,7 @@ def run_render(params):
             raise RuntimeError("ffmpeg failed: " + err[-400:])
         dims = f"{width}×{height}"
         if rounded:
-            dims += f", rounded to a multiple of {ROUND_TO[codec]} for {codec.upper() if codec == 'hap' else 'ProRes'}"
+            dims += f", rounded to a multiple of {ROUND_TO[codec]} for {CODEC_NAMES[codec]}"
         with job_lock:
             job.update(state="done", progress=1,
                        message=(f"Saved {nframes} PNG frames ({dims}, {T:.2f}s) in folder {name}" if codec == "png"
@@ -408,7 +416,7 @@ def run_render(params):
 LIVE_BACKEND = "Syphon" if IS_MAC else "Spout"
 try:
     from live_output import LiveOutput
-    live = LiveOutput(layer_canvas, loop_seconds)
+    live = LiveOutput(layer_canvas, loop_seconds, lambda P: canvas_size(P, ROUND_TO["live"]))
     LIVE_ERROR = ""
 except Exception as e:  # missing SpoutGL / syphon / OpenGL packages
     live = None
@@ -515,7 +523,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/config":
             return self._json({"version": APP_VERSION, "defaults": DEFAULT_LAYERS, "ranges": RANGES,
                                "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
-                               "platform": sys.platform, "mode_labels": MODE_LABELS})
+                               "platform": sys.platform, "mode_labels": MODE_LABELS,
+                               "round_to": ROUND_TO, "codec_names": CODEC_NAMES})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":

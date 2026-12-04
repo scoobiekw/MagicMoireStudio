@@ -113,8 +113,9 @@ class LiveOutput:
 
     backend = BACKEND_NAME
 
-    def __init__(self, layer_canvas, loop_seconds):
+    def __init__(self, layer_canvas, loop_seconds, canvas_size):
         self._layer_canvas = layer_canvas      # (layer, width, height) -> (PIL L image, big, ox, oy)
+        self._canvas_size = canvas_size        # state -> (width, height), rounded for the GPU
         self._loop_seconds = loop_seconds
         self._lock = threading.Lock()
         self._params = None
@@ -178,8 +179,7 @@ class LiveOutput:
             while not self._stop.is_set():
                 with self._lock:
                     P = self._params
-                size = tuple(max(64, int(P[k])) // 4 * 4 for k in ("width", "height"))
-                width, height = size
+                size = width, height = self._canvas_size(P)
                 fps = max(1.0, float(P.get("fps", 30)))
                 name = (P.get("name") or "Magic Moire Studio").strip()[:250]
                 flip = bool(P.get("flip"))
