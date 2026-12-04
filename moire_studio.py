@@ -54,7 +54,7 @@ def _pictures_dir():
     return os.path.join(os.path.expanduser("~"), "Pictures")
 
 
-RENDER_DIR = os.path.join(_pictures_dir(), "DiffPatterns", "Renders")
+RENDER_DIR = os.environ.get("MOIRE_RENDER_DIR") or os.path.join(_pictures_dir(), "DiffPatterns", "Renders")
 
 
 def _find_ffmpeg():
@@ -243,22 +243,25 @@ job_lock = threading.Lock()
 cancel_flag = threading.Event()
 
 
-def layer_canvas(L, size):
+def layer_canvas(L, width, height):
+    """A square pattern image big enough to cover the width x height frame at any
+    rotation and offset (it reaches the frame's far corner)."""
     ox, oy = int(round(L.get("x", 0))), int(round(L.get("y", 0)))
-    half = size / 2
-    reach = math.hypot(half + abs(ox), half + abs(oy))
+    reach = math.hypot(width / 2 + abs(ox), height / 2 + abs(oy))
     big = int(math.ceil(reach * 2)) + 4
-    if (big - size) % 2:
+    if (big - width) % 2:
         big += 1
-    a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), size)
+    # ref (the frame scale for zone plate etc.) is the long side, so a 1920x1080
+    # frame matches the middle of a 1920x1920 one.
+    a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), max(width, height))
     return Image.fromarray(a, "L"), big, ox, oy
 
 
-def layer_frame(img, big, ox, oy, size, angle):
+def layer_frame(img, big, ox, oy, width, height, angle):
     rimg = img.rotate(-angle, resample=Image.Resampling.BICUBIC) if angle % 360 else img
-    left = (big - size) // 2 - ox
-    top = (big - size) // 2 - oy
-    return np.asarray(rimg.crop((left, top, left + size, top + size)), np.float32) / 255.0
+    left = (big - width) // 2 - ox
+    top = (big - height) // 2 - oy
+    return np.asarray(rimg.crop((left, top, left + width, top + height)), np.float32) / 255.0
 
 
 def active_layers(layers):
@@ -266,12 +269,12 @@ def active_layers(layers):
     return [L for i, L in enumerate(layers) if i == 0 or L.get("on", True)]
 
 
-def render_frame(layers, canvases, size, t, mode, background="transparent"):
+def render_frame(layers, canvases, width, height, t, mode, background="transparent"):
     """One coloured frame at time t: uint8 RGBA (transparent) or RGB (opaque background)."""
     fr = []
     for L, (img, big, ox, oy) in zip(layers, canvases):
         ang = float(L.get("angle", 0)) + float(L["spin"]) * t
-        fr.append(np.clip(layer_frame(img, big, ox, oy, size, ang), 0, 1))
+        fr.append(np.clip(layer_frame(img, big, ox, oy, width, height, ang), 0, 1))
     col_b = layers[1].get("color") if len(layers) > 1 else None
     return blend_np(fr[0], fr[1] if len(fr) > 1 else None, layers[0].get("color"), col_b, mode, background)
 
@@ -290,15 +293,23 @@ def _base_name(layers):
     return f"moire_{kinds}_{time.strftime('%Y%m%d_%H%M%S')}"
 
 
+def canvas_size(params, multiple=1):
+    """(width, height) of the output, rounded down to `multiple` (HAP needs 4, ProRes 2)."""
+    return tuple(max(64, int(params[k])) // multiple * multiple for k in ("width", "height"))
+
+
+ROUND_TO = {"hap": 4, "prores": 2, "png": 1}
+
+
 def export_png(params, t):
     """Save the frame at time t as a PNG. Returns its path."""
-    size = max(64, int(params["size"]))
+    width, height = canvas_size(params)
     layers = active_layers(params["layers"])
     T, _ = loop_seconds(params["layers"])
     if T:
         t = float(t) % T          # same point in the loop the preview shows
-    canv = [layer_canvas(L, size) for L in layers]
-    img = render_frame(layers, canv, size, float(t), params.get("mode", "alpha"),
+    canv = [layer_canvas(L, width, height) for L in layers]
+    img = render_frame(layers, canv, width, height, float(t), params.get("mode", "alpha"),
                        params.get("background", "transparent"))
     os.makedirs(RENDER_DIR, exist_ok=True)
     out = _unique_path(_base_name(layers) + f"_t{float(t):.2f}s", ".png")
@@ -308,13 +319,14 @@ def export_png(params, t):
 
 def run_render(params):
     try:
-        size = max(64, int(params["size"]) // 4 * 4)  # HAP needs multiples of 4
+        codec = params.get("codec", "hap")
+        width, height = canvas_size(params, ROUND_TO.get(codec, 4))
+        rounded = (width, height) != canvas_size(params)
         if not FFMPEG:
             raise RuntimeError("ffmpeg not found. Put ffmpeg.exe next to MagicMoireStudio.exe or add it to PATH.")
         fps = float(params["fps"])
         layers = active_layers(params["layers"])
         mode = params.get("mode", "alpha")
-        codec = params.get("codec", "hap")
         bg = params.get("background", "transparent")
         if params.get("duration_mode") == "loop":
             T, _ = loop_seconds(layers)
@@ -347,12 +359,12 @@ def run_render(params):
             venc = ["-c:v", "hap", "-format", "hap_alpha" if alpha else "hap", "-chunks", "4"]
         cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
                "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "rgb24",
-               "-s", f"{size}x{size}", "-r", f"{fps}", "-i", "-",
+               "-s", f"{width}x{height}", "-r", f"{fps}", "-i", "-",
                *venc, target]
 
         with job_lock:
             job.update(state="preparing", progress=0, message="Rendering pattern layers…", output=None)
-        canv = [layer_canvas(L, size) for L in layers]
+        canv = [layer_canvas(L, width, height) for L in layers]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         t0 = time.time()
@@ -370,7 +382,7 @@ def run_render(params):
                     job.update(state="idle", message="Cancelled.")
                 return
             t = i * T / nframes  # frame nframes == frame 0, so the loop is seamless
-            proc.stdin.write(render_frame(layers, canv, size, t, mode, bg).tobytes())
+            proc.stdin.write(render_frame(layers, canv, width, height, t, mode, bg).tobytes())
             el = time.time() - t0
             eta = el / (i + 1) * (nframes - i - 1)
             with job_lock:
@@ -380,10 +392,13 @@ def run_render(params):
         err = proc.stderr.read().decode(errors="replace")
         if proc.wait() != 0:
             raise RuntimeError("ffmpeg failed: " + err[-400:])
+        dims = f"{width}×{height}"
+        if rounded:
+            dims += f", rounded to a multiple of {ROUND_TO[codec]} for {codec.upper() if codec == 'hap' else 'ProRes'}"
         with job_lock:
             job.update(state="done", progress=1,
-                       message=(f"Saved {nframes} PNG frames ({T:.2f}s) in folder {name}" if codec == "png"
-                                else f"Saved {name} ({nframes} frames, {T:.2f}s)"), output=out)
+                       message=(f"Saved {nframes} PNG frames ({dims}, {T:.2f}s) in folder {name}" if codec == "png"
+                                else f"Saved {name} ({dims}, {nframes} frames, {T:.2f}s)"), output=out)
     except Exception as e:  # report to UI
         with job_lock:
             job.update(state="error", message=str(e))

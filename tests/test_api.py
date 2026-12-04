@@ -23,7 +23,8 @@ def app(tmp_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, PORT=str(port), MOIRE_CONFIG_DIR=str(tmp_path), MOIRE_NO_BROWSER="1")
+    env = dict(os.environ, PORT=str(port), MOIRE_CONFIG_DIR=str(tmp_path), MOIRE_NO_BROWSER="1",
+               MOIRE_RENDER_DIR=str(tmp_path / "renders"))
     proc = subprocess.Popen([sys.executable, APP, "--no-browser"], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -89,7 +90,7 @@ def test_exported_file_imports_back_after_the_preset_is_deleted(app):
     app("/api/presets/recall", {"kind": "look", "name": "Diff"})
     app("/api/presets/recall", {"kind": "output", "name": "1080p60"})
     state = app("/api/state")["state"]
-    assert (state["mode"], state["size"], state["fps"]) == ("difference", 1080, 60)
+    assert (state["mode"], state["width"], state["height"], state["fps"]) == ("difference", 1080, 1080, 60)
 
 
 def test_recalling_a_missing_preset_is_a_404_with_a_message(app):
@@ -115,3 +116,55 @@ def test_slider_moved_on_the_page_reaches_the_feedback_target(app):
             got.update(parse_packet(rx.recv(65536)))
     assert got["/moire/a/spin"] == [pytest.approx(45.0)]
     assert app("/api/osc")["feedback"]["sent"] > 0
+
+
+def png_size(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.size
+
+
+def test_png_frame_is_saved_at_the_chosen_width_and_height(app):
+    app("/api/state", {"client": "test", "state": {"width": 1920, "height": 1080}})
+
+    saved = app("/api/png", {"t": 0})
+
+    assert png_size(saved["path"]) == (1920, 1080)
+
+
+def test_wide_frame_is_the_middle_band_of_the_square_frame_not_a_stretch(app):
+    import numpy as np
+    from PIL import Image
+    app("/api/state", {"client": "test", "state": {
+        "background": "white", "layers": {"0": {"kind": "circles", "x": 30, "y": -20}, "1": {"kind": "radial"}}}})
+
+    app("/api/state", {"client": "test", "state": {"width": 960, "height": 960}})
+    square = np.asarray(Image.open(app("/api/png", {"t": 0})["path"]), np.int16)
+    app("/api/state", {"client": "test", "state": {"width": 960, "height": 540}})
+    wide = np.asarray(Image.open(app("/api/png", {"t": 0})["path"]), np.int16)
+
+    assert wide.shape[:2] == (540, 960)
+    assert np.abs(wide - square[210:750]).max() <= 2
+
+
+def test_old_size_only_output_preset_recalls_as_a_square(app):
+    old = {"app": "Magic Moire Studio", "format": 1, "presets": {"output": {"4K square": {
+        "codec": "hap", "size": 2160, "fps": 30, "duration_mode": "loop", "duration": 10, "max_loop": 120}}}}
+    app("/api/presets/import", old)
+    app("/api/state", {"client": "test", "state": {"width": 1920, "height": 1080}})
+
+    app("/api/presets/recall", {"kind": "output", "name": "4K square"})
+
+    state = app("/api/state")["state"]
+    assert (state["width"], state["height"]) == (2160, 2160)
+
+
+def test_output_preset_keeps_width_and_height(app):
+    app("/api/state", {"client": "test", "state": {"width": 1920, "height": 1080}})
+    app("/api/presets/save", {"kind": "output", "name": "HD"})
+    app("/api/state", {"client": "test", "state": {"width": 1080, "height": 1920}})
+
+    app("/api/presets/recall", {"kind": "output", "name": "HD"})
+
+    state = app("/api/state")["state"]
+    assert (state["width"], state["height"]) == (1920, 1080)

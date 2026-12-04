@@ -45,7 +45,7 @@ def test_output_preset_recalled_by_index(osc):
     assert osc.handle("/moire/output/recall", [0])
 
     st = osc.state()
-    assert (st["size"], st["fps"]) == (1080, 60)
+    assert (st["width"], st["height"], st["fps"]) == (1080, 1080, 60)
 
 
 def test_unknown_preset_name_or_index_is_ignored(osc):
@@ -54,3 +54,32 @@ def test_unknown_preset_name_or_index_is_ignored(osc):
     assert osc.handle("/moire/preset/recall", ["Nope"]) is False
     assert osc.handle("/moire/preset/recall", [5]) is False
     assert osc.handle("/moire/preset/recall", ["Only one", "c"]) is False
+
+
+def test_width_and_height_are_set_separately(osc):
+    assert osc.handle("/moire/width", [1920])
+    assert osc.handle("/moire/height", [1080])
+
+    st = osc.state()
+    assert (st["width"], st["height"]) == (1920, 1080)
+
+
+def test_size_still_sets_a_square_canvas(osc):
+    osc.handle("/moire/width", [1920])
+    osc.handle("/moire/height", [1080])
+
+    assert osc.handle("/moire/size", [2160])
+
+    st = osc.state()
+    assert (st["width"], st["height"]) == (2160, 2160)
+
+
+def test_offset_norm_spans_the_canvas_edge_to_edge(osc):
+    osc.handle("/moire/width", [1920])
+    osc.handle("/moire/height", [1080])
+
+    osc.handle("/moire/a/x/norm", [1.0])
+    osc.handle("/moire/a/y/norm", [0.0])
+
+    a = osc.state()["layers"][0]
+    assert (a["x"], a["y"]) == (960, -540)

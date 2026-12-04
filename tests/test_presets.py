@@ -11,7 +11,7 @@ LAYER_RED = {"kind": "spiral", "period": 40.0, "duty": 0.3, "count": 3, "spin": 
 LAYER_CYAN = {"kind": "circles", "period": 90.0, "duty": 0.6, "count": 1, "spin": -4.0, "angle": 0.0,
               "x": 200.0, "y": 10.0, "on": False, "color": "#00ccff"}
 STATE = {"layers": [LAYER_RED, LAYER_CYAN], "mode": "difference", "background": "black",
-         "codec": "prores", "size": 1080, "fps": 60.0, "duration_mode": "fixed", "duration": 8.0,
+         "codec": "prores", "width": 1920, "height": 1080, "fps": 60.0, "duration_mode": "fixed", "duration": 8.0,
          "max_loop": 120.0, "enabled": True, "name": "Magic Moire Studio", "flip": False,
          "playing": True, "t": 3.2}
 
@@ -92,6 +92,6 @@ def test_output_preset_restores_only_output_settings_and_is_listed_apart_from_lo
     assert store.names("look") == []
     assert store.names("output") == ["1080p60 ProRes 8s"]
     assert store.recall("output", "1080p60 ProRes 8s") == {
-        "codec": "prores", "size": 1080, "fps": 60.0,
+        "codec": "prores", "width": 1920, "height": 1080, "fps": 60.0,
         "duration_mode": "fixed", "duration": 8.0, "max_loop": 120.0,
     }

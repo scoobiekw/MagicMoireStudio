@@ -36,9 +36,9 @@ class _SpoutBackend:
         self.sender.setSenderName(name)
         self.name = name
 
-    def publish(self, fbo, fbo_tex, size, flip):
+    def publish(self, fbo, fbo_tex, width, height, flip):
         # GL textures are stored bottom-up, which is what Spout receivers expect.
-        self.sender.sendTexture(fbo_tex.glo, GL_TEXTURE_2D, size, size, bool(flip), 0)
+        self.sender.sendTexture(fbo_tex.glo, GL_TEXTURE_2D, width, height, bool(flip), 0)
         self.sender.setFrameSync(self.name)
 
     def close(self):
@@ -56,16 +56,16 @@ class _SyphonBackend:
         self._create = create_mtl_texture
         self.server = syphon.SyphonMetalServer(name)
         self.texture = None
-        self.tex_size = 0
+        self.tex_size = None
 
-    def publish(self, fbo, fbo_tex, size, flip):
+    def publish(self, fbo, fbo_tex, width, height, flip):
         data = fbo.read(components=4, alignment=1)
-        img = np.frombuffer(data, np.uint8).reshape(size, size, 4)
+        img = np.frombuffer(data, np.uint8).reshape(height, width, 4)
         if not flip:
             img = img[::-1]  # GL rows are bottom-up; Metal textures are top-down
-        if self.texture is None or self.tex_size != size:
-            self.texture = self._create(self.server.device, size, size)
-            self.tex_size = size
+        if self.texture is None or self.tex_size != (width, height):
+            self.texture = self._create(self.server.device, width, height)
+            self.tex_size = (width, height)
         self._copy(np.ascontiguousarray(img), self.texture)
         self.server.publish_frame_texture(self.texture)
 
@@ -114,7 +114,7 @@ class LiveOutput:
     backend = BACKEND_NAME
 
     def __init__(self, layer_canvas, loop_seconds):
-        self._layer_canvas = layer_canvas      # (layer, size) -> (PIL L image, big, ox, oy)
+        self._layer_canvas = layer_canvas      # (layer, width, height) -> (PIL L image, big, ox, oy)
         self._loop_seconds = loop_seconds
         self._lock = threading.Lock()
         self._params = None
@@ -123,7 +123,7 @@ class LiveOutput:
         self._t_base = 0.0
         self._wall_base = time.perf_counter()
         self._playing = True
-        self.status = {"running": False, "fps": 0.0, "name": "", "size": 0, "error": "",
+        self.status = {"running": False, "fps": 0.0, "name": "", "width": 0, "height": 0, "error": "",
                        "backend": BACKEND_NAME}
 
     # ---------------------------------------------------------------- control
@@ -170,7 +170,7 @@ class LiveOutput:
             tex = [None, None]        # (key, moderngl texture, big)
             pending = [None, None]    # (key, future)
             fbo = fbo_tex = None
-            fbo_size = 0
+            fbo_size = None
             sender_name = None
             frames, fps_t0 = 0, time.perf_counter()
             next_frame = time.perf_counter()
@@ -178,7 +178,8 @@ class LiveOutput:
             while not self._stop.is_set():
                 with self._lock:
                     P = self._params
-                size = max(64, int(P["size"]) // 4 * 4)
+                size = tuple(max(64, int(P[k])) // 4 * 4 for k in ("width", "height"))
+                width, height = size
                 fps = max(1.0, float(P.get("fps", 30)))
                 name = (P.get("name") or "Magic Moire Studio").strip()[:250]
                 flip = bool(P.get("flip"))
@@ -193,7 +194,7 @@ class LiveOutput:
                     if fbo:
                         fbo.release()
                         fbo_tex.release()
-                    fbo_tex = ctx.texture((size, size), 4)
+                    fbo_tex = ctx.texture(size, 4)
                     fbo = ctx.framebuffer(color_attachments=[fbo_tex])
                     fbo_size = size
 
@@ -206,7 +207,7 @@ class LiveOutput:
                     if tex[i] and tex[i][0] == key:
                         continue
                     if pending[i] is None or pending[i][0] != key:
-                        pending[i] = (key, pool.submit(self._layer_canvas, dict(L), size))
+                        pending[i] = (key, pool.submit(self._layer_canvas, dict(L), width, height))
                     if pending[i][1].done():
                         img, big, _, _ = pending[i][1].result()
                         t = ctx.texture((big, big), 1, img.tobytes(), alignment=1)
@@ -236,18 +237,18 @@ class LiveOutput:
                         prog["angB"].value = math.radians(float(LB.get("angle", 0)) + float(LB["spin"]) * t_now)
                     hasB = 1 if tex[1] and LB.get("on", True) else 0
                     prog["hasB"].value = hasB
-                    prog["W"].value = float(size)
+                    prog["R"].value = (float(width), float(height))
                     for k, v in blend.uniforms(P, P["layers"]).items():
                         prog[k].value = v
                     vao.render(vertices=3)
                     ctx.finish()
-                    sender.publish(fbo, fbo_tex, size, flip)
+                    sender.publish(fbo, fbo_tex, width, height, flip)
                     frames += 1
 
                 now = time.perf_counter()
                 if now - fps_t0 >= 1.0:
                     self.status.update(running=True, fps=frames / (now - fps_t0), name=sender_name,
-                                       size=size, error="")
+                                       width=width, height=height, error="")
                     frames, fps_t0 = 0, now
                 next_frame += 1.0 / fps
                 delay = next_frame - time.perf_counter()

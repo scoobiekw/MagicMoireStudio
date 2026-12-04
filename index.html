@@ -26,13 +26,18 @@
   button.reset:hover { color:var(--text); border-color:var(--accent); }
   button.reset.changed { color:var(--accent); }
   .stage { display:flex; flex-direction:column; align-items:center; gap:10px; min-width:0; }
-  .canvas-wrap { position:relative; width:min(100%, calc(100vh - 120px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line); }
-  .canvas-wrap.transparent { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
-  .canvas-wrap.white { background:#fff; }
-  .canvas-wrap.black { background:#000; }
+  /* the preview square; the canvas inside keeps the output's aspect ratio (letterboxed) */
+  .canvas-wrap { position:relative; width:min(100%, calc(100vh - 120px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line);
+                 display:flex; align-items:center; justify-content:center; background:#0b0c0e; }
+  #view.transparent { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
+  #view.white { background:#fff; }
+  #view.black { background:#000; }
+  .sizeRow { display:flex; gap:6px; align-items:center; margin-top:6px; }
+  .sizeRow select { flex:1; }
   input[type=color] { width:52px; height:30px; padding:2px; cursor:pointer; }
   .row .hex { flex:1; color:var(--dim); font-family:ui-monospace, Consolas, monospace; }
   canvas { width:100%; height:100%; display:block; }
+  .note { color:var(--warn); font-size:12px; margin-top:4px; }
   .transport { display:flex; gap:8px; align-items:center; width:min(100%, calc(100vh - 120px)); }
   .transport input { flex:1; }
   .mono { font-variant-numeric: tabular-nums; }
@@ -64,7 +69,7 @@
 <div class="app">
   <div class="panel" id="layerA"></div>
   <div class="stage">
-    <div class="canvas-wrap transparent" id="wrap"><canvas id="view" width="720" height="720"></canvas></div>
+    <div class="canvas-wrap" id="wrap"><canvas id="view" class="transparent" width="720" height="720"></canvas></div>
     <div class="transport">
       <button id="play">Pause</button>
       <input type="range" id="scrub" min="0" max="1" step="0.0001" value="0">
@@ -90,9 +95,21 @@
       <option value="png">PNG sequence (numbered frames in a folder)</option>
     </select>
     <div class="row">
-      <div><label>Size (px)</label><input type="number" id="size" value="2160" min="256" max="4096" step="4"></div>
+      <div><label>Width (px)</label><input type="number" id="width" value="2160" min="64" max="8192" step="4"></div>
+      <div><label>Height (px)</label><input type="number" id="height" value="2160" min="64" max="8192" step="4"></div>
       <div><label>FPS</label><select id="fps"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select></div>
     </div>
+    <div class="sizeRow">
+      <select id="sizePick" title="Quick sizes">
+        <option value="">Quick size…</option>
+        <option value="1080x1080">1080 × 1080</option>
+        <option value="1920x1080">1920 × 1080 (HD)</option>
+        <option value="3840x2160">3840 × 2160 (4K UHD)</option>
+        <option value="2160x2160">2160 × 2160</option>
+      </select>
+      <button id="sizeSwap" title="Swap width and height (portrait / landscape)">⇄ Swap</button>
+    </div>
+    <div class="note" id="sizeNote"></div>
     <label>Duration</label>
     <select id="duration_mode">
       <option value="loop">Seamless loop (from spin rates)</option>
@@ -130,7 +147,7 @@
       <input type="text" id="lookName" placeholder="Name" style="flex:1;min-width:0">
       <button id="lookSave">Save look</button><button id="lookDelete" title="Delete the selected look">Delete</button>
     </div>
-    <label>Output (size, FPS, codec, duration)</label>
+    <label>Output (width, height, FPS, codec, duration)</label>
     <select id="outputList" size="3" class="presetList"></select>
     <div class="row" style="margin-top:6px"><button id="outputRecall" class="primary">Recall output settings</button></div>
     <div class="row" style="margin-top:6px">
@@ -150,7 +167,7 @@
     <label>Sender name</label>
     <input type="text" id="spoutName" value="Magic Moire Studio">
     <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
-    <div class="info" id="spoutInfo">Off. Uses the output size, FPS, blend and background above; follows play, pause and scrub.</div>
+    <div class="info" id="spoutInfo">Off. Uses the output width and height, FPS, blend and background above; follows play, pause and scrub.</div>
 
     <hr>
     <h2>OSC control</h2>
@@ -284,15 +301,40 @@ function buildLayer(L, idx, host) {
   L.ui = { set, setOn };
 }
 
-function outSize() { return Math.max(256, parseInt($("size").value) || 2160); }
+function outW() { return Math.max(64, parseInt($("width").value) || 2160); }
+function outH() { return Math.max(64, parseInt($("height").value) || 2160); }
+// Preview pixels per output pixel: the long side fills the PREVIEW square.
+function previewScale() { return PREVIEW / Math.max(outW(), outH()); }
+function previewDims() { const s = previewScale(); return [Math.max(1, Math.round(outW() * s)), Math.max(1, Math.round(outH() * s))]; }
+
+// Width or height changed: reshape the preview, re-range the offset sliders, reload patterns.
+let canvasKey = "";
+function canvasChanged() {
+  const key = `${outW()}x${outH()}`;
+  if (key === canvasKey) return;
+  canvasKey = key;
+  const [pw, ph] = previewDims(), v = $("view");
+  v.width = pw; v.height = ph;
+  v.style.width = `${pw / PREVIEW * 100}%`; v.style.height = `${ph / PREVIEW * 100}%`;
+  const half = { x: outW() / 2, y: outH() / 2 };
+  document.querySelectorAll('input[data-k="x"], input[data-k="y"]').forEach(i => { i.min = -half[i.dataset.k]; i.max = half[i.dataset.k]; });
+  layers.forEach(loadPattern);
+  sizeNote();
+}
+function sizeNote() {
+  const m = { hap: 4, prores: 2 }[$("codec").value];
+  const w = outW(), h = outH();
+  $("sizeNote").textContent = m && (w % m || h % m)
+    ? `${$("codec").value === "hap" ? "HAP" : "ProRes"} needs multiples of ${m}: renders will be ${w - w % m} × ${h - h % m}.` : "";
+}
 
 // Pattern images come from the server at preview scale (same code as the final render).
 const timers = new Map();
 function schedulePattern(L) { clearTimeout(timers.get(L)); timers.set(L, setTimeout(() => loadPattern(L), 120)); }
 function loadPattern(L) {
-  const s = PREVIEW / outSize();
-  const ox = Math.abs(L.x * s), oy = Math.abs(L.y * s), half = PREVIEW / 2;
-  const big = Math.ceil(Math.hypot(half + ox, half + oy) * 2) + 4;
+  const s = previewScale(), [pw, ph] = previewDims();
+  const ox = Math.abs(L.x * s), oy = Math.abs(L.y * s);
+  const big = Math.ceil(Math.hypot(pw / 2 + ox, ph / 2 + oy) * 2) + 4;
   const q = new URLSearchParams({ kind: L.kind, size: big, period: L.period * s, duty: L.duty, count: L.count, ref: PREVIEW });
   const img = new Image(), seq = (L.loadSeq = (L.loadSeq || 0) + 1);
   img.onload = () => { if (seq === L.loadSeq) { L.img = img; L.big = big; } };   // ignore slower, older requests
@@ -320,7 +362,7 @@ function payloadLayers() {
 }
 
 // ------------------------------------------------- state sync with the server
-const GLOBALS = ["mode", "background", "codec", "duration_mode", "size", "fps", "duration", "max_loop"];
+const GLOBALS = ["mode", "background", "codec", "duration_mode", "width", "height", "fps", "duration", "max_loop"];
 function collectState(sync) {
   const s = { layers: payloadLayers(), enabled: $("spoutOn").checked, name: $("spoutName").value, flip: $("spoutFlip").checked };
   for (const id of GLOBALS) s[id] = ["mode", "background", "codec", "duration_mode"].includes(id) ? $(id).value : parseFloat($(id).value);
@@ -347,15 +389,14 @@ function applyRemote(s, adoptTime) {
       if (i > 0 && (rl.on !== false) !== (L.on !== false)) L.ui.setOn(rl.on !== false);
       for (const k of LAYER_KEYS) if (k !== "kind" && rl[k] !== L[k]) L.ui.set(k, rl[k]);
     });
-    const sizeBefore = outSize();
     for (const id of GLOBALS) {
       const v = String(s[id]);
       if (id === "fps" && ![...$("fps").options].some(o => o.value === v)) $("fps").add(new Option(v, v));
       if ($(id).value !== v) $(id).value = v;
     }
-    $("wrap").className = "canvas-wrap " + s.background;
+    $("view").className = s.background;
     renderLabel();
-    if (outSize() !== sizeBefore) layers.forEach(loadPattern);
+    canvasChanged();
     $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
     if (s.enabled) pollLive();
     playing = s.playing; $("play").textContent = playing ? "Pause" : "Play";
@@ -402,7 +443,7 @@ void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Positio
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   gl.useProgram(p);
-  for (const n of ["texA", "texB", "bigA", "bigB", "offA", "offB", "angA", "angB", "W", "mode", "hasB", "colA", "colB", "bgOn", "bgCol"])
+  for (const n of ["texA", "texB", "bigA", "bigB", "offA", "offB", "angA", "angB", "R", "mode", "hasB", "colA", "colB", "bgOn", "bgCol"])
     U[n] = gl.getUniformLocation(p, n);
   gl.uniform1i(U.texA, 0); gl.uniform1i(U.texB, 1);
   gl.bindVertexArray(gl.createVertexArray());
@@ -431,11 +472,12 @@ function draw() {
   if (playing) { t %= span; $("scrub").value = t / span; }
   $("clock").textContent = `${(t % span).toFixed(2)} / ${span.toFixed(2)} s`;
   if (prog) {
-    gl.viewport(0, 0, PREVIEW, PREVIEW);
+    const [pw, ph] = previewDims();
+    gl.viewport(0, 0, pw, ph);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const [A, B] = layers;
     if (A && A.img) {
-      const s = PREVIEW / outSize();
+      const s = previewScale();
       const hasB = B && B.img && B.on !== false;
       const setLayer = (L, unit, sfx) => {
         bindLayer(L, unit);
@@ -446,7 +488,7 @@ function draw() {
       };
       setLayer(A, 0, "A");
       if (hasB) setLayer(B, 1, "B"); else { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex); }
-      gl.uniform1f(U.W, PREVIEW);
+      gl.uniform2f(U.R, pw, ph);
       gl.uniform1i(U.mode, Math.max(0, CFG.choices.mode.indexOf($("mode").value)));
       gl.uniform1i(U.hasB, hasB ? 1 : 0);
       const bg = BG[$("background").value];
@@ -461,8 +503,20 @@ function draw() {
 // ---------------------------------------------------------------- controls
 $("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; pushState(true); };
 $("scrub").oninput = e => { playing = false; $("play").textContent = "Play"; t = e.target.value * (loopT || parseFloat($("duration").value) || 10); pushState(true); };
-$("background").addEventListener("change", e => { $("wrap").className = "canvas-wrap " + e.target.value; });
-$("size").addEventListener("change", () => layers.forEach(loadPattern));
+$("background").addEventListener("change", e => { $("view").className = e.target.value; });
+$("width").addEventListener("change", canvasChanged);
+$("height").addEventListener("change", canvasChanged);
+$("codec").addEventListener("change", sizeNote);
+$("sizePick").onchange = e => {
+  if (!e.target.value) return;
+  const [w, h] = e.target.value.split("x");
+  $("width").value = w; $("height").value = h; e.target.value = "";
+  canvasChanged(); scheduleLoop(); pushState();
+};
+$("sizeSwap").onclick = () => {
+  [$("width").value, $("height").value] = [$("height").value, $("width").value];
+  canvasChanged(); pushState();
+};
 for (const id of GLOBALS) $(id).addEventListener("change", () => { scheduleLoop(); pushState(); });
 $("spoutOn").onchange = () => { pushState(); setTimeout(pollLive, 300); };
 $("spoutName").onchange = () => pushState();
@@ -566,7 +620,7 @@ async function pollLive() {
   clearTimeout(livePoll);
   const j = await fetch("/api/live").then(r => r.json()).catch(() => ({}));
   if (j.error) $("spoutInfo").textContent = j.error;
-  else if (j.running) $("spoutInfo").innerHTML = `Sending <b>${j.name}</b> · ${j.size}×${j.size} · <b>${j.fps.toFixed(1)}</b> fps`;
+  else if (j.running) $("spoutInfo").innerHTML = `Sending <b>${j.name}</b> · ${j.width}×${j.height} · <b>${j.fps.toFixed(1)}</b> fps`;
   else $("spoutInfo").textContent = $("spoutOn").checked ? "Starting…" : "Off.";
   if ($("spoutOn").checked || j.running) livePoll = setTimeout(pollLive, 1000);
 }

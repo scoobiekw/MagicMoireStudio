@@ -119,7 +119,7 @@ def test_controller_that_connects_later_gets_every_value_on_first_contact(rig, c
     got = dict(ctl.received())
     assert got["/moire/a/spin"] == [pytest.approx(12.0)]
     assert got["/moire/mode"] == [1]
-    assert len(got) == 44                              # A 17, B 18 (with "on"), 8 globals, time
+    assert len(got) == 45                              # A 17, B 18 (with "on"), 9 globals, time
 
     store.apply({"mode": "xor"}, "page-1")             # and now it follows changes
     assert ctl.received() == [("/moire/mode", [4])]
@@ -133,7 +133,7 @@ def test_sync_resends_everything(rig, ctl):
 
     assert osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 44
+    assert len(dict(ctl.received())) == 45
 
 
 def test_preset_names_are_sent_when_presets_change_and_on_sync(rig, ctl, tmp_path):
@@ -200,10 +200,24 @@ def test_output_settings_are_sent_too(rig, ctl):
     fb.sync()
     ctl.received()
 
-    store.apply({"size": 1080, "fps": 60, "flip": True, "name": "Wall"}, "page-1")
+    store.apply({"width": 2160, "height": 1080, "fps": 60, "flip": True, "name": "Wall"}, "page-1")
 
-    assert dict(ctl.received()) == {"/moire/size": [1080], "/moire/fps": [60.0],
+    assert dict(ctl.received()) == {"/moire/height": [1080], "/moire/fps": [60.0],
                                     "/moire/live/flip": [1], "/moire/live/name": ["Wall"]}
+
+
+def test_resizing_the_canvas_moves_offset_faders_to_their_new_position(rig, ctl):
+    store, fb = rig
+    store.apply({"layers": {1: {"x": 540}}}, "page-1")      # 3/4 across a 2160 canvas
+    fb.sync()
+    ctl.received()
+
+    store.apply({"size": 1080}, "page-1")                    # now the right-hand edge
+
+    got = dict(ctl.received())
+    assert (got["/moire/width"], got["/moire/height"]) == ([1080], [1080])
+    assert got["/moire/b/x/norm"] == [pytest.approx(1.0)]
+    assert "/moire/b/x" not in got
 
 
 def test_sync_request_is_answered_even_when_the_device_is_not_a_target(rig, ctl):
@@ -213,4 +227,4 @@ def test_sync_request_is_answered_even_when_the_device_is_not_a_target(rig, ctl)
 
     osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 44
+    assert len(dict(ctl.received())) == 45

@@ -21,16 +21,18 @@ DEFAULT_LAYERS = [
 DEFAULT_STATE = {
     "layers": DEFAULT_LAYERS,
     "mode": "alpha", "background": "transparent", "codec": "hap",
-    "size": 2160, "fps": 30, "duration_mode": "loop", "duration": 10, "max_loop": 120,
+    "width": 2160, "height": 2160, "fps": 30, "duration_mode": "loop", "duration": 10, "max_loop": 120,
     "enabled": False, "name": "Magic Moire Studio", "flip": False,
     "playing": True, "t": 0.0,
 }
 
 # Slider ranges, shared with the page and used for OSC ".../norm" (0..1) messages.
+# x / y are for the default canvas; layer_ranges() gives them for the current one.
 RANGES = {
     "period": (6, 600), "duty": (0.05, 0.95), "count": (1, 180), "spin": (-90, 90),
-    "angle": (-180, 180), "x": (-540, 540), "y": (-540, 540),
+    "angle": (-180, 180), "x": (-1080, 1080), "y": (-1080, 1080),
 }
+MAX_SIDE = 8192
 CHOICES = {
     "mode": MODES,
     "background": ["transparent", "white", "black"],
@@ -42,6 +44,11 @@ LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on"
 
 def _clamp(v, lo, hi):
     return max(lo, min(hi, v))
+
+
+def layer_ranges(state):
+    """RANGES for this state: offsets reach from the centre to the canvas edge."""
+    return dict(RANGES, x=(-state["width"] / 2, state["width"] / 2), y=(-state["height"] / 2, state["height"] / 2))
 
 
 class StateStore:
@@ -78,6 +85,22 @@ class StateStore:
         """Merge a (partial) state. `layers` may be a list or {index: {...}}."""
         with self.cond:
             d = self.data
+            if "size" in patch:                 # square shorthand (OSC /moire/size, old presets)
+                patch = {"width": patch["size"], "height": patch["size"], **patch}
+            canvas_changed = False
+            for k in ("width", "height"):
+                if k in patch:
+                    try:
+                        v = int(_clamp(float(patch[k]), 64, MAX_SIDE))
+                    except (TypeError, ValueError):
+                        continue
+                    canvas_changed |= v != d[k]
+                    d[k] = v
+            ranges = layer_ranges(d)
+            if canvas_changed:                  # keep offsets on the (smaller) canvas
+                for L in d["layers"]:
+                    for k in ("x", "y"):
+                        L[k] = _clamp(L[k], *ranges[k])
             layers = patch.get("layers")
             if isinstance(layers, list):
                 layers = dict(enumerate(layers))
@@ -94,7 +117,7 @@ class StateStore:
                     L["color"] = parse_color(lp["color"], L["color"])
                 if "on" in lp and i > 0:       # layer A is always on
                     L["on"] = bool(lp["on"])
-                for k, (lo, hi) in RANGES.items():
+                for k, (lo, hi) in ranges.items():
                     if k in lp:
                         try:
                             v = _clamp(float(lp[k]), lo, hi)
@@ -106,12 +129,11 @@ class StateStore:
             for k, opts in CHOICES.items():
                 if k in patch and patch[k] in opts:
                     d[k] = patch[k]
-            num = {"size": (64, 8192), "fps": (1, 120), "duration": (0.1, 3600), "max_loop": (1, 36000)}
+            num = {"fps": (1, 120), "duration": (0.1, 3600), "max_loop": (1, 36000)}
             for k, (lo, hi) in num.items():
                 if k in patch:
                     try:
-                        v = _clamp(float(patch[k]), lo, hi)
-                        d[k] = int(v) if k == "size" else v
+                        d[k] = _clamp(float(patch[k]), lo, hi)
                     except (TypeError, ValueError):
                         pass
             for k in ("enabled", "flip"):

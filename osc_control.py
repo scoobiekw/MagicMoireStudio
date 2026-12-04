@@ -9,7 +9,7 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/a/count       i     rays / arms / spokes
     /moire/a/spin        f     degrees per second, + = clockwise
     /moire/a/angle       f     start angle, degrees
-    /moire/a/x, /y       f     offset in px
+    /moire/a/x, /y       f     offset in px (norm 0..1 = left..right / top..bottom edge)
     /moire/b/on          i|f   1/0 show or hide layer B (no argument toggles)
     /moire/a/color       s|fff "#ff8800", or r g b as 0..1 floats or 0..255 ints
     /moire/a/<param>/norm f    0..1 mapped onto the range
@@ -21,7 +21,9 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/live          i|f   1/0 start/stop Spout or Syphon output
     /moire/live/name     s     sender name
     /moire/live/flip     i|f   1/0
-    /moire/size          i     output size in px
+    /moire/width         i     output width in px (64..8192)
+    /moire/height        i     output height in px (64..8192)
+    /moire/size          i     square output: sets width and height
     /moire/fps           f
     /moire/render              start a render (MOV or PNG sequence) with the current settings
     /moire/png                 save the current frame as a PNG
@@ -29,7 +31,7 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/reset               reset both layers and blend mode
     /moire/preset/recall s|i [s] [s]  look preset by name or index; target a | b | both; source a | b
     /moire/preset/save   s     save the current look under this name
-    /moire/output/recall s|i   output preset (size, fps, codec, duration) by name or index
+    /moire/output/recall s|i   output preset (width, height, fps, codec, duration) by name or index
     /moire/output/save   s     save the current output settings under this name
     /moire/sync                send every value back (needs OSC feedback on)
 """
@@ -39,7 +41,7 @@ import threading
 import time
 from collections import deque
 
-from app_state import CHOICES, RANGES
+from app_state import CHOICES, layer_ranges
 from blend import mode_name, parse_color
 from presets import MissingPreset
 
@@ -286,7 +288,7 @@ class OscControl:
                 return False
             v = float(arg)
             if mod == "norm":
-                lo, hi = RANGES[key]
+                lo, hi = layer_ranges(st)[key]
                 v = lo + max(0.0, min(1.0, v)) * (hi - lo)
             apply({"layers": {i: {key: v}}}); return True
 
@@ -310,7 +312,7 @@ class OscControl:
             if parts[1] == "flip":
                 apply({"flip": _truthy(arg, st["flip"])}); return True
             return False
-        if head in ("size", "fps") and arg is not None:
+        if head in ("width", "height", "size", "fps") and arg is not None:
             apply({head: float(arg)}); return True
         if head == "reset":
             self.store.reset("all", "osc"); return True

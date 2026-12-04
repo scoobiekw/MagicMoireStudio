@@ -8,7 +8,7 @@ import json
 import os
 
 LOOK_KEYS = ("mode", "background")
-OUTPUT_KEYS = ("codec", "size", "fps", "duration_mode", "duration", "max_loop")
+OUTPUT_KEYS = ("codec", "width", "height", "fps", "duration_mode", "duration", "max_loop")
 KINDS = ("look", "output")
 LAYER_INDEX = {"a": 0, "b": 1}
 
@@ -75,7 +75,7 @@ class PresetStore:
         if p is None:
             raise MissingPreset(kind, name)
         if kind == "output":
-            return dict(p)
+            return dict(p)          # an old preset's "size" sets a square (see StateStore.apply)
         if target == "both":
             return {"layers": {i: copy.deepcopy(L) for i, L in enumerate(p["layers"])},
                     **{k: p[k] for k in LOOK_KEYS}}

@@ -55,7 +55,7 @@ uniform vec2 offA;
 uniform vec2 offB;
 uniform float angA;
 uniform float angB;
-uniform float W;
+uniform vec2 R;          // frame width, height in px
 uniform int mode;        // index into MODES
 uniform int hasB;
 uniform vec3 colA;
@@ -73,7 +73,7 @@ float cover(sampler2D t, float big, vec2 off, float ang, vec2 p) {
 
 void main() {
     // image coordinates: origin at frame centre, y pointing down
-    vec2 p = vec2(gl_FragCoord.x, W - gl_FragCoord.y) - W * 0.5;
+    vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y) - R * 0.5;
     float aa = cover(texA, bigA, offA, angA, p);
     vec3 prem;
     float a;

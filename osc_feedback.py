@@ -14,7 +14,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from app_state import CHOICES, RANGES
+from app_state import CHOICES, layer_ranges
 from osc_control import LAYER_ALIASES, PARAM_ALIASES, build_message
 
 LAYER_NAMES = ("a", "b")
@@ -22,7 +22,7 @@ LAYER_NAMES = ("a", "b")
 KEY_ADDR = {"kind": "pattern", "period": "spacing", "duty": "weight"}
 RANGED = ("period", "duty", "count", "spin", "angle", "x", "y")
 PRESET_ADDR = {"look": "/moire/preset/names", "output": "/moire/output/names"}
-GLOBAL_VALUES = ("mode", "background", "play", "time", "size", "fps")
+GLOBAL_VALUES = ("mode", "background", "play", "time", "width", "height", "fps")
 
 
 def build_bundle(messages):
@@ -37,6 +37,7 @@ def build_bundle(messages):
 def state_messages(state, pattern_keys):
     """Every feedback value for a state, as an ordered {address: [args]}."""
     out = {}
+    ranges = layer_ranges(state)
     for name, L in zip(LAYER_NAMES, state["layers"]):
         p = f"/moire/{name}"
         out[f"{p}/pattern"] = [L["kind"]]
@@ -46,7 +47,7 @@ def state_messages(state, pattern_keys):
         if name != "a":                      # layer A is always on
             out[f"{p}/on"] = [int(bool(L.get("on", True)))]
         for key in RANGED:
-            lo, hi = RANGES[key]
+            lo, hi = ranges[key]
             v = L[key]
             addr = f"{p}/{KEY_ADDR.get(key, key)}"
             out[addr] = [int(v) if key == "count" else float(v)]
@@ -57,7 +58,8 @@ def state_messages(state, pattern_keys):
     out["/moire/live"] = [int(bool(state["enabled"]))]
     out["/moire/live/flip"] = [int(bool(state["flip"]))]
     out["/moire/live/name"] = [str(state["name"])]
-    out["/moire/size"] = [int(state["size"])]
+    out["/moire/width"] = [int(state["width"])]
+    out["/moire/height"] = [int(state["height"])]
     out["/moire/fps"] = [float(state["fps"])]
     return out
 
