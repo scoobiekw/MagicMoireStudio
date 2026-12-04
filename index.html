@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moire Studio</title>
+<style>
+  :root { --bg:#16171a; --panel:#1f2024; --line:#2e3036; --text:#e6e6e6; --dim:#9a9ca3; --accent:#4f8cff; --ok:#4fd18b; --warn:#ffb35c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, Segoe UI, sans-serif; }
+  .app { display:grid; grid-template-columns: 270px minmax(320px, 1fr) 270px 270px; gap:12px; padding:12px; height:100vh; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; overflow-x:hidden; }
+  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  label { display:block; margin:10px 0 3px; color:var(--dim); }
+  label.check { display:flex; gap:8px; align-items:center; color:var(--text); }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row input[type=range] { flex:1; min-width:0; }
+  input[type=number] { width:64px; }
+  input, select, button { background:#121316; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:5px 6px; font:inherit; }
+  input[type=text] { width:100%; }
+  select { width:100%; }
+  button { cursor:pointer; padding:7px 10px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.reset { padding:2px 7px; line-height:1.2; color:var(--dim); }
+  button.reset:hover { color:var(--text); border-color:var(--accent); }
+  button.reset.changed { color:var(--accent); }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:10px; min-width:0; }
+  .canvas-wrap { position:relative; width:min(100%, calc(100vh - 120px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line); }
+  .canvas-wrap.transparent { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
+  .canvas-wrap.white { background:#fff; }
+  canvas { width:100%; height:100%; display:block; }
+  .transport { display:flex; gap:8px; align-items:center; width:min(100%, calc(100vh - 120px)); }
+  .transport input { flex:1; }
+  .mono { font-variant-numeric: tabular-nums; }
+  .info { background:#121316; border:1px solid var(--line); border-radius:6px; padding:8px; margin-top:10px; color:var(--dim); word-break:break-word; }
+  .info b { color:var(--text); }
+  .bar { height:8px; background:#121316; border-radius:4px; overflow:hidden; margin-top:10px; border:1px solid var(--line); }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .status { margin-top:6px; color:var(--dim); min-height:2.8em; word-break:break-word; white-space:pre-line; }
+  .status.error { color:#ff7a7a; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  hr { border:0; border-top:1px solid var(--line); margin:14px 0; }
+  details { margin-top:8px; }
+  summary { cursor:pointer; color:var(--dim); }
+  .oscLog { font:11px/1.45 ui-monospace, Consolas, monospace; max-height:110px; overflow:auto; }
+  .oscLog .bad { color:#ff7a7a; }
+  .addr { font:11px/1.5 ui-monospace, Consolas, monospace; white-space:pre; overflow-x:auto; color:var(--dim); }
+  .update { border-color:var(--ok); color:var(--text); }
+  a { color:var(--accent); }
+  .version { color:var(--dim); font-size:12px; margin-top:10px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="panel" id="layerA"></div>
+  <div class="stage">
+    <div class="canvas-wrap transparent" id="wrap"><canvas id="view" width="720" height="720"></canvas></div>
+    <div class="transport">
+      <button id="play">Pause</button>
+      <input type="range" id="scrub" min="0" max="1" step="0.0001" value="0">
+      <span class="mono" id="clock">0.00 s</span>
+    </div>
+  </div>
+  <div class="panel" id="layerB"></div>
+  <div class="panel">
+    <div class="info update" id="updateBanner" style="display:none;margin:0 0 12px"></div>
+    <h2>Combine &amp; output</h2>
+    <label>Blend</label>
+    <select id="mode">
+      <option value="union">Overlay (union)</option>
+      <option value="xor">Difference (XOR)</option>
+      <option value="intersect">Intersect</option>
+    </select>
+    <label>Background</label>
+    <select id="background">
+      <option value="transparent">Transparent (alpha)</option>
+      <option value="white">White</option>
+    </select>
+    <label>Codec</label>
+    <select id="codec">
+      <option value="hap">HAP / HAP Alpha (Resolume)</option>
+      <option value="prores">ProRes 4444</option>
+    </select>
+    <div class="row">
+      <div><label>Size (px)</label><input type="number" id="size" value="2160" min="256" max="4096" step="4"></div>
+      <div><label>FPS</label><select id="fps"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select></div>
+    </div>
+    <label>Duration</label>
+    <select id="duration_mode">
+      <option value="loop">Seamless loop (from spin rates)</option>
+      <option value="fixed">Fixed length</option>
+    </select>
+    <div class="row">
+      <div><label>Fixed (s)</label><input type="number" id="duration" value="10" min="0.1" step="0.1"></div>
+      <div><label>Max loop (s)</label><input type="number" id="max_loop" value="120" min="1" step="1"></div>
+    </div>
+    <div class="info" id="loopInfo">…</div>
+    <div class="btns">
+      <button class="primary" id="render">Render MOV</button>
+      <button id="cancel" disabled>Cancel</button>
+      <button id="openFolder">Open renders folder</button>
+    </div>
+    <div class="bar"><div id="progress"></div></div>
+    <div class="status" id="status"></div>
+
+    <hr>
+    <h2><span class="backendName">Spout</span> output (live)</h2>
+    <label class="check"><input type="checkbox" id="spoutOn"> Send to <span class="backendName">Spout</span></label>
+    <label>Sender name</label>
+    <input type="text" id="spoutName" value="Moire Studio">
+    <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
+    <div class="info" id="spoutInfo">Off. Uses the output size, FPS, blend and background above; follows play, pause and scrub.</div>
+
+    <hr>
+    <h2>OSC control</h2>
+    <label class="check"><input type="checkbox" id="oscOn"> Listen for OSC</label>
+    <div class="row"><label style="margin:6px 0">UDP port</label><input type="number" id="oscPort" value="9000" min="1024" max="65535" style="width:80px"></div>
+    <div class="info" id="oscInfo">…</div>
+    <details><summary>Recent messages</summary><div class="info oscLog" id="oscLog">None yet.</div></details>
+    <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
+
+    <hr>
+    <h2>Updates</h2>
+    <div class="info" id="updateInfo">…</div>
+    <div class="btns">
+      <button id="updCheck">Check now</button>
+      <button class="primary" id="updInstall" style="display:none">Install &amp; restart</button>
+      <a id="updLink" href="#" target="_blank" rel="noopener" style="display:none;align-self:center">Release page</a>
+    </div>
+    <details><summary>Update source</summary>
+      <label>GitHub repo (github:owner/repo) or manifest URL</label>
+      <input type="text" id="updSource" placeholder="blank = official GitHub releases">
+      <label class="check"><input type="checkbox" id="updAuto"> Check when the app starts</label>
+      <div class="btns"><button id="updSave">Save</button></div>
+    </details>
+
+    <hr>
+    <button id="quit" style="width:100%">Quit Moire Studio</button>
+    <div class="version" id="version"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const CLIENT = "web-" + Math.random().toString(36).slice(2, 10);
+const PREVIEW = 720;
+const LAYER_KEYS = ["kind", "period", "duty", "count", "spin", "angle", "x", "y"];
+const PATTERN_KEYS = ["period", "duty", "count", "x", "y", "kind"];   // changes that need a new pattern image
+let CFG, PATTERNS = {}, layers = [];
+let loopT = null, playing = true, t = 0, last = performance.now();
+let applying = false;   // true while applying a change from the server (don't echo it back)
+
+function el(html) { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstChild; }
+function slider(id, label, step, value) {
+  const [min, max] = CFG.ranges[id];
+  return `<label>${label}</label><div class="row">
+    <input type="range" data-k="${id}" min="${min}" max="${max}" step="${step}" value="${value}">
+    <input type="number" data-k="${id}" min="${min}" max="${max}" step="${step}" value="${value}">
+    <button class="reset" data-reset="${id}" title="Reset to default (or double-click the slider)">↺</button></div>`;
+}
+
+// ---------------------------------------------------------------- layers
+function buildLayer(L, idx, host) {
+  const opts = Object.entries(PATTERNS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
+  const box = el(`<div><h2>Layer ${"AB"[idx]} <span style="text-transform:none;letter-spacing:0">· OSC /moire/${"ab"[idx]}/…</span></h2>
+    <label>Pattern</label><select data-k="kind">${opts}</select>
+    ${slider("period", "Spacing (px at output size)", 1, L.period)}
+    ${slider("duty", "Line weight", 0.01, L.duty)}
+    <div data-count>${slider("count", "Count (rays / arms / spokes)", 1, L.count)}</div>
+    ${slider("spin", "Spin (°/s, + = clockwise)", 0.1, L.spin)}
+    ${slider("angle", "Start angle (°)", 0.5, L.angle)}
+    ${slider("x", "Offset X (px)", 1, L.x)}
+    ${slider("y", "Offset Y (px)", 1, L.y)}
+  </div>`);
+  host.appendChild(box);
+  box.querySelector('[data-k="kind"]').value = L.kind;
+  const defaults = CFG.defaults[idx];
+  const countRow = box.querySelector("[data-count]");
+  const defaultOf = k => k === "count" && "count" in PATTERNS[L.kind] ? PATTERNS[L.kind].count : defaults[k];
+  const markChanged = k => {
+    const b = box.querySelector(`[data-reset="${k}"]`);
+    if (b) b.classList.toggle("changed", Math.abs(L[k] - defaultOf(k)) > 1e-9);
+  };
+  const showCount = () => { countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none"; };
+
+  const set = (k, v) => {
+    if (k === "kind") {
+      if (!PATTERNS[v]) return;
+      L.kind = v;
+      box.querySelector('[data-k="kind"]').value = v;
+      showCount();
+      if (!applying && "count" in PATTERNS[v]) { L.count = PATTERNS[v].count; syncInputs("count"); }
+      LAYER_KEYS.forEach(markChanged);
+    } else {
+      L[k] = v;
+      syncInputs(k);
+      markChanged(k);
+    }
+    if (PATTERN_KEYS.includes(k)) schedulePattern(L);
+    scheduleLoop();
+    pushState();
+  };
+  const syncInputs = k => box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { if (i.tagName !== "SELECT") i.value = L[k]; });
+
+  box.addEventListener("input", e => {
+    const k = e.target.dataset.k; if (!k) return;
+    if (k === "kind") return set("kind", e.target.value);
+    const v = parseFloat(e.target.value);
+    if (!Number.isNaN(v)) set(k, v);
+  });
+  box.addEventListener("click", e => { const k = e.target.dataset.reset; if (k) set(k, defaultOf(k)); });
+  box.addEventListener("dblclick", e => {
+    if (e.target.type === "range" && e.target.dataset.k) set(e.target.dataset.k, defaultOf(e.target.dataset.k));
+  });
+  showCount();
+  L.ui = { set };
+}
+
+function outSize() { return Math.max(256, parseInt($("size").value) || 2160); }
+
+// Pattern images come from the server at preview scale (same code as the final render).
+const timers = new Map();
+function schedulePattern(L) { clearTimeout(timers.get(L)); timers.set(L, setTimeout(() => loadPattern(L), 120)); }
+function loadPattern(L) {
+  const s = PREVIEW / outSize();
+  const ox = Math.abs(L.x * s), oy = Math.abs(L.y * s), half = PREVIEW / 2;
+  const big = Math.ceil(Math.hypot(half + ox, half + oy) * 2) + 4;
+  const q = new URLSearchParams({ kind: L.kind, size: big, period: L.period * s, duty: L.duty, count: L.count, ref: PREVIEW });
+  const img = new Image();
+  img.onload = () => { L.img = img; L.big = big; };
+  img.src = "/api/pattern.png?" + q;
+}
+
+let loopTimer;
+function scheduleLoop() { clearTimeout(loopTimer); loopTimer = setTimeout(updateLoop, 150); }
+async function updateLoop() {
+  const r = await fetch("/api/loop", { method: "POST", body: JSON.stringify({ layers: payloadLayers() }) }).then(r => r.json());
+  loopT = r.seconds;
+  const fps = parseFloat($("fps").value);
+  const fmt = v => v == null ? "static (no repeat)" : `${v.toFixed(3)} s`;
+  let html = `A repeats every <b>${fmt(r.layers[0])}</b><br>B repeats every <b>${fmt(r.layers[1])}</b><br>`;
+  if (loopT == null) html += `Nothing spins, so there is no loop: use a fixed length.`;
+  else {
+    html += `Seamless loop: <b>${loopT.toFixed(3)} s</b> = <b>${Math.round(loopT * fps)}</b> frames @ ${fps} fps`;
+    if (loopT > parseFloat($("max_loop").value)) html += `<br><span style="color:var(--warn)">Longer than the max loop setting.</span>`;
+  }
+  $("loopInfo").innerHTML = html;
+}
+function payloadLayers() {
+  return layers.map(L => Object.fromEntries(LAYER_KEYS.map(k => [k, L[k]])));
+}
+
+// ------------------------------------------------- state sync with the server
+const GLOBALS = ["mode", "background", "codec", "duration_mode", "size", "fps", "duration", "max_loop"];
+function collectState(sync) {
+  const s = { layers: payloadLayers(), enabled: $("spoutOn").checked, name: $("spoutName").value, flip: $("spoutFlip").checked };
+  for (const id of GLOBALS) s[id] = ["mode", "background", "codec", "duration_mode"].includes(id) ? $(id).value : parseFloat($(id).value);
+  if (sync) { s.t = t; s.playing = playing; }
+  return s;
+}
+let pushTimer;
+function pushState(sync = false) {
+  if (applying) return;
+  clearTimeout(pushTimer);
+  const send = () => fetch("/api/state", { method: "POST", body: JSON.stringify({ client: CLIENT, sync, state: collectState(sync) }) })
+    .then(r => r.json()).then(j => {
+      if (j.error) { $("spoutInfo").textContent = j.error; $("spoutOn").checked = false; }
+    }).catch(() => {});
+  if (sync) send(); else pushTimer = setTimeout(send, 40);
+}
+
+function applyRemote(s, adoptTime) {
+  applying = true;
+  try {
+    s.layers.forEach((rl, i) => {
+      const L = layers[i];
+      if (rl.kind !== L.kind) L.ui.set("kind", rl.kind);
+      for (const k of LAYER_KEYS) if (k !== "kind" && rl[k] !== L[k]) L.ui.set(k, rl[k]);
+    });
+    const sizeBefore = outSize();
+    for (const id of GLOBALS) {
+      const v = String(s[id]);
+      if (id === "fps" && ![...$("fps").options].some(o => o.value === v)) $("fps").add(new Option(v, v));
+      if ($(id).value !== v) $(id).value = v;
+    }
+    $("wrap").className = "canvas-wrap " + s.background;
+    if (outSize() !== sizeBefore) layers.forEach(loadPattern);
+    $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
+    if (s.enabled) pollLive();
+    playing = s.playing; $("play").textContent = playing ? "Pause" : "Play";
+    if (adoptTime) t = s.t;
+    scheduleLoop();
+  } finally { applying = false; }
+}
+
+async function listen() {
+  let v = -1, timeV = -1;
+  for (;;) {
+    try {
+      const j = await fetch(`/api/state?v=${v}`).then(r => r.json());
+      if (j.v !== v || v === -1) {
+        const fromOther = j.source !== CLIENT;
+        if (fromOther || v === -1) applyRemote(j.state, (fromOther && j.time_v > timeV) || v === -1);
+        v = j.v; timeV = j.time_v;
+      }
+    } catch (e) { await sleep(1500); }
+  }
+}
+
+// ---------------------------------------------------------------- preview
+const ctx = $("view").getContext("2d");
+function draw() {
+  const now = performance.now();
+  if (playing) t += (now - last) / 1000;
+  last = now;
+  const span = loopT || parseFloat($("duration").value) || 10;
+  if (playing) { t %= span; $("scrub").value = t / span; }
+  $("clock").textContent = `${(t % span).toFixed(2)} / ${span.toFixed(2)} s`;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, PREVIEW, PREVIEW);
+  const s = PREVIEW / outSize(), mode = $("mode").value;
+  layers.forEach((L, i) => {
+    if (!L.img) return;
+    ctx.globalCompositeOperation = i === 0 ? "source-over" : (mode === "xor" ? "xor" : mode === "intersect" ? "source-in" : "source-over");
+    ctx.setTransform(1, 0, 0, 1, PREVIEW / 2 + L.x * s, PREVIEW / 2 + L.y * s);
+    ctx.rotate((L.angle + L.spin * t) * Math.PI / 180);
+    ctx.drawImage(L.img, -L.big / 2, -L.big / 2);
+  });
+  requestAnimationFrame(draw);
+}
+
+// ---------------------------------------------------------------- controls
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; pushState(true); };
+$("scrub").oninput = e => { playing = false; $("play").textContent = "Play"; t = e.target.value * (loopT || parseFloat($("duration").value) || 10); pushState(true); };
+$("background").addEventListener("change", e => { $("wrap").className = "canvas-wrap " + e.target.value; });
+$("size").addEventListener("change", () => layers.forEach(loadPattern));
+for (const id of GLOBALS) $(id).addEventListener("change", () => { scheduleLoop(); pushState(); });
+$("spoutOn").onchange = () => { pushState(); setTimeout(pollLive, 300); };
+$("spoutName").onchange = () => pushState();
+$("spoutFlip").onchange = () => pushState();
+$("openFolder").onclick = () => fetch("/api/open_folder", { method: "POST" });
+$("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
+$("quit").onclick = async () => {
+  if (!confirm("Quit Moire Studio? Any render in progress and the live output will stop.")) return;
+  await fetch("/api/quit", { method: "POST" }).catch(() => {});
+  document.body.innerHTML = '<p style="padding:40px;font-size:16px">Moire Studio has quit. You can close this tab.</p>';
+};
+
+$("render").onclick = async () => {
+  const r = await fetch("/api/render", { method: "POST", body: JSON.stringify(collectState(false)) });
+  if (!r.ok) { setStatus((await r.json()).error, true); return; }
+  poll();
+};
+function setStatus(msg, err) { $("status").textContent = msg || ""; $("status").className = "status" + (err ? " error" : ""); }
+let busyWas = false;
+async function poll() {
+  const j = await fetch("/api/status").then(r => r.json()).catch(() => null);
+  if (!j) return setTimeout(poll, 2000);
+  $("progress").style.width = (j.progress * 100).toFixed(1) + "%";
+  setStatus(j.message + (j.output ? `\n${j.output}` : ""), j.state === "error");
+  const busy = j.state === "preparing" || j.state === "rendering";
+  $("render").disabled = busy; $("cancel").disabled = !busy;
+  busyWas = busy;
+  setTimeout(poll, busy ? 400 : 2000);   // keep watching: OSC can start renders too
+}
+
+// ---------------------------------------------------------------- live output status
+let livePoll;
+async function pollLive() {
+  clearTimeout(livePoll);
+  const j = await fetch("/api/live").then(r => r.json()).catch(() => ({}));
+  if (j.error) $("spoutInfo").textContent = j.error;
+  else if (j.running) $("spoutInfo").innerHTML = `Sending <b>${j.name}</b> · ${j.size}×${j.size} · <b>${j.fps.toFixed(1)}</b> fps`;
+  else $("spoutInfo").textContent = $("spoutOn").checked ? "Starting…" : "Off.";
+  if ($("spoutOn").checked || j.running) livePoll = setTimeout(pollLive, 1000);
+}
+
+// ---------------------------------------------------------------- OSC
+async function saveSettings(patch) {
+  const j = await fetch("/api/settings", { method: "POST", body: JSON.stringify(patch) }).then(r => r.json());
+  CFG.settings = j.settings;
+  showOsc(j.osc);
+}
+function showOsc(o) {
+  if (o.error) $("oscInfo").innerHTML = `<span style="color:#ff7a7a">${o.error}</span>`;
+  else if (o.running) $("oscInfo").innerHTML = `Listening on UDP port <b>${o.port}</b> (all network interfaces)`;
+  else $("oscInfo").textContent = "Off.";
+  $("oscLog").innerHTML = o.log.length
+    ? o.log.map(m => `<div class="${m.ok ? "" : "bad"}">${m.t} ${m.from}  ${m.msg.replace(/</g, "&lt;")}${m.ok ? "" : "  (ignored)"}</div>`).join("")
+    : "None yet.";
+  if (!$("oscAddr").textContent) $("oscAddr").textContent = o.addresses.join("\n");
+}
+async function pollOsc() {
+  const o = await fetch("/api/osc").then(r => r.json()).catch(() => null);
+  if (o) showOsc(o);
+  setTimeout(pollOsc, 1500);
+}
+$("oscOn").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, osc_port: parseInt($("oscPort").value) });
+$("oscPort").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, osc_port: parseInt($("oscPort").value) });
+
+// ---------------------------------------------------------------- updates
+function esc(s) { return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+async function pollUpdate() {
+  const u = await fetch("/api/update").then(r => r.json()).catch(() => null);
+  if (!u) return setTimeout(pollUpdate, 5000);
+  const p = u.progress;
+  let msg;
+  if (p.state !== "idle") msg = esc(p.message) + (p.state === "restarting" ? "<br>A new window and tab will open in a moment." : "");
+  else if (!CFG.settings.update_source) msg = "No update source set yet (see Update source below).";
+  else if (u.error) msg = `<span style="color:#ff7a7a">${esc(u.error)}</span>`;
+  else if (!u.checked) msg = "Checking…";
+  else if (u.available) msg = `<b>Version ${esc(u.version)} is available</b> (you have ${esc(u.current)}).`
+    + (u.notes ? `<br><span title="${esc(u.notes)}">${esc(u.notes.split("\n")[0]).slice(0, 140)}</span>` : "")
+    + (!u.can_install && u.available ? "<br>Download it from the release page." : "");
+  else msg = `You have the latest version (${esc(u.current)}).`;
+  $("updateInfo").innerHTML = msg;
+  const showInstall = u.can_install && p.state === "idle";
+  $("updInstall").style.display = showInstall ? "" : "none";
+  const link = u.available ? (u.page || u.url) : null;
+  $("updLink").style.display = link ? "" : "none";
+  if (link) $("updLink").href = link;
+  $("updateBanner").style.display = u.available && p.state === "idle" ? "" : "none";
+  if (u.available) $("updateBanner").innerHTML = `Update available: <b>v${esc(u.version)}</b> · <a href="${esc(link)}" target="_blank" rel="noopener">details</a>`
+    + (u.can_install ? ` · <a href="#" id="bannerInstall">install</a>` : "");
+  const bi = document.getElementById("bannerInstall"); if (bi) bi.onclick = e => { e.preventDefault(); installUpdate(); };
+  setTimeout(pollUpdate, p.state === "idle" ? 5000 : 500);
+}
+async function installUpdate() {
+  if (!confirm("Download and install the update now? Moire Studio will restart (renders and live output stop).")) return;
+  const r = await fetch("/api/update/install", { method: "POST" }).then(r => r.json());
+  if (r.error) alert(r.error);
+}
+$("updCheck").onclick = () => fetch("/api/update/check", { method: "POST" }).then(() => setTimeout(pollUpdate, 1500));
+$("updInstall").onclick = installUpdate;
+$("updSave").onclick = () => saveSettings({ update_source: $("updSource").value, check_updates: $("updAuto").checked })
+  .then(() => setTimeout(pollUpdate, 1500));
+
+// ---------------------------------------------------------------- start
+(async () => {
+  CFG = await fetch("/api/config").then(r => r.json());
+  PATTERNS = await fetch("/api/patterns").then(r => r.json());
+  document.querySelectorAll(".backendName").forEach(e => e.textContent = CFG.backend);
+  $("version").textContent = `Moire Studio v${CFG.version}`;
+  $("oscOn").checked = CFG.settings.osc_enabled; $("oscPort").value = CFG.settings.osc_port;
+  $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
+  layers = CFG.defaults.map(d => ({ ...d, img: null }));
+  buildLayer(layers[0], 0, $("layerA"));
+  buildLayer(layers[1], 1, $("layerB"));
+  listen();               // first answer applies the app's current state
+  await sleep(150);
+  layers.forEach(loadPattern);
+  updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

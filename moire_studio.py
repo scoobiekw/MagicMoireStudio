@@ -1,0 +1,542 @@
+"""Moire Studio - pick two patterns, tune them, preview live, render a looping MOV.
+
+Run:  python moire_studio.py   (or MoireStudio.exe / Moire Studio.app) - opens http://127.0.0.1:8765
+Build: Windows -> build_windows.bat     macOS -> ./build_mac.sh     (see README.md)
+
+Live output: Spout on Windows, Syphon on macOS (live_output.py).
+Rendering pipes frames to ffmpeg (next to the app, bundled, or on PATH). Codecs:
+  hap      - HAP / HAP Alpha (.mov), plays natively in Resolume
+  prores   - ProRes 4444 with alpha (.mov)
+"""
+import io
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from fractions import Fraction
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+from PIL import Image
+
+FROZEN = getattr(sys, "frozen", False)
+# Bundled files (index.html) live in _MEIPASS when built with PyInstaller.
+HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
+PORT = int(os.environ.get("PORT", 8765))
+IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform == "win32"
+if sys.stdout is None:  # windowed app builds have no console
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+
+
+def _pictures_dir():
+    if not IS_WIN:
+        return os.path.join(os.path.expanduser("~"), "Pictures")
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+        fid = uuid.UUID("{33E28130-4E1E-4676-835A-98395C3BC3BB}")  # FOLDERID_Pictures
+        guid = (ctypes.c_byte * 16).from_buffer_copy(fid.bytes_le)
+        p = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(p)) == 0:
+            path = p.value
+            ctypes.windll.ole32.CoTaskMemFree(p)
+            return path
+    except Exception:
+        pass
+    return os.path.join(os.path.expanduser("~"), "Pictures")
+
+
+RENDER_DIR = os.path.join(_pictures_dir(), "DiffPatterns", "Renders")
+
+
+def _find_ffmpeg():
+    # Order: beside the app, bundled inside the app, PATH, then common Mac
+    # install locations (apps started from Finder don't see the shell PATH).
+    exe = "ffmpeg.exe" if IS_WIN else "ffmpeg"
+    candidates = [os.path.join(APP_DIR, exe), os.path.join(HERE, exe)]
+    import shutil
+    found = shutil.which("ffmpeg")
+    if found:
+        candidates.append(found)
+    candidates += ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"]
+    for c in candidates:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+FFMPEG = _find_ffmpeg()
+
+# ---------------------------------------------------------------- patterns ---
+# Every pattern is centred on the image centre and defined so that it maps onto
+# itself under rotation by `sym` degrees (0 = any angle, i.e. fully circular).
+# "count" patterns have sym = 360 / count.
+PATTERNS = {
+    "lines":              {"label": "Parallel lines",         "sym": 180},
+    "wavy_lines":         {"label": "Wavy lines",             "sym": 180},
+    "circles":            {"label": "Concentric circles",     "sym": 0},
+    "zone_plate":         {"label": "Zone plate",             "sym": 0},
+    "radial":             {"label": "Radial lines",           "count": 36},
+    "spiral":             {"label": "Spiral",                 "count": 1},
+    "log_spiral":         {"label": "Log spiral",             "count": 5},
+    "polar_grid":         {"label": "Polar grid",             "count": 24},
+    "square_grid":        {"label": "Square grid",            "sym": 90},
+    "triangle_grid":      {"label": "Triangle grid",          "sym": 60},
+    "checkerboard":       {"label": "Checkerboard",           "sym": 90},
+    "dots_square":        {"label": "Dot grid (square)",      "sym": 90},
+    "dots_hex":           {"label": "Dot grid (hex)",         "sym": 60},
+    "concentric_squares": {"label": "Concentric squares",     "sym": 90},
+    "concentric_diamonds": {"label": "Concentric diamonds",   "sym": 90},
+    "concentric_hexagons": {"label": "Concentric hexagons",   "sym": 60},
+    "hyperbolic":         {"label": "Hyperbolic (x*y)",       "sym": 90},
+}
+
+
+def symmetry(kind, count):
+    info = PATTERNS[kind]
+    if "count" in info:
+        return Fraction(360, max(1, int(count)))
+    return Fraction(info["sym"])
+
+
+def _wrapped(d):
+    return (d + 0.5) % 1.0 - 0.5
+
+
+def stripes(p, duty):
+    """Anti-aliased coverage of bands where frac(p) is within duty of 0."""
+    gx = np.empty_like(p)
+    gy = np.empty_like(p)
+    dx = _wrapped(np.diff(p, axis=1))
+    dy = _wrapped(np.diff(p, axis=0))
+    gx[:, 1:-1] = (dx[:, 1:] + dx[:, :-1]) * 0.5
+    gx[:, 0], gx[:, -1] = dx[:, 0], dx[:, -1]
+    gy[1:-1] = (dy[1:] + dy[:-1]) * 0.5
+    gy[0], gy[-1] = dy[0], dy[-1]
+    w = np.clip(np.hypot(gx, gy), 1e-6, 0.5)
+    dist = np.abs(((p + 0.5) % 1.0) - 0.5)  # band centred on integer phase
+    return np.clip((duty / 2 - dist) / w + 0.5, 0.0, 1.0)
+
+
+def over(a, b):
+    return a + b - a * b
+
+
+def render_pattern(kind, size, period, duty, count, ref):
+    """Alpha (float32 0..1) of a size x size image, pattern centred.
+
+    period: px per cycle.  ref: the output frame size at this scale (used by
+    patterns whose shape depends on the frame, e.g. zone plate)."""
+    c = (size - 1) / 2
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    x -= c
+    y -= c
+    P = float(period)
+    n = max(1, int(count))
+    r = np.hypot(x, y)
+    th = np.arctan2(y, x)
+    tau = 2 * np.pi
+
+    def rot(deg):
+        a = np.deg2rad(deg)
+        return x * np.cos(a) + y * np.sin(a)
+
+    if kind == "lines":
+        return stripes(x / P, duty)
+    if kind == "wavy_lines":
+        return stripes((y + P * 1.5 * np.sin(x / (P * 4))) / P, duty)
+    if kind == "circles":
+        return stripes(r / P, duty)
+    if kind == "zone_plate":
+        return stripes(r * r / (P * ref), duty)
+    if kind == "radial":
+        return stripes(th / tau * n, duty)
+    if kind == "spiral":
+        return stripes(r / P - n * th / tau, duty)
+    if kind == "log_spiral":
+        return stripes(np.log(r + 1) * (ref / (8 * P)) - n * th / tau, duty)
+    if kind == "polar_grid":
+        return over(stripes(r / P, duty * 0.5), stripes(th / tau * n, duty * 0.5))
+    if kind == "square_grid":
+        return over(stripes(x / P, duty * 0.5), stripes(y / P, duty * 0.5))
+    if kind == "triangle_grid":
+        a = stripes(rot(0) / P, duty * 0.4)
+        for d in (60, 120):
+            a = over(a, stripes(rot(d) / P, duty * 0.4))
+        return a
+    if kind == "checkerboard":
+        a, b = stripes(x / P, 0.5), stripes(y / P, 0.5)
+        return a + b - 2 * a * b
+    if kind == "dots_square":
+        fx = ((x / P + 0.5) % 1 - 0.5) * P
+        fy = ((y / P + 0.5) % 1 - 0.5) * P
+        return np.clip(duty * 0.5 * P - np.hypot(fx, fy) + 0.5, 0, 1)
+    if kind == "dots_hex":
+        h = P * np.sqrt(3)
+        d1 = np.hypot(((x / P + 0.5) % 1 - 0.5) * P, ((y / h + 0.5) % 1 - 0.5) * h)
+        d2 = np.hypot(((x / P) % 1 - 0.5) * P, ((y / h) % 1 - 0.5) * h)
+        return np.clip(duty * 0.5 * P - np.minimum(d1, d2) + 0.5, 0, 1)
+    if kind == "concentric_squares":
+        return stripes(np.maximum(np.abs(x), np.abs(y)) / P, duty)
+    if kind == "concentric_diamonds":
+        return stripes((np.abs(x) + np.abs(y)) / P, duty)
+    if kind == "concentric_hexagons":
+        m = np.maximum.reduce([np.abs(rot(d)) for d in (0, 60, 120)])
+        return stripes(m / P, duty)
+    if kind == "hyperbolic":
+        return stripes(x * y / (P * ref / 8), duty)
+    raise ValueError("unknown pattern " + kind)
+
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def pattern_u8(kind, size, period, duty, count, ref):
+    key = (kind, size, round(period, 3), round(duty, 4), int(count), round(ref, 3))
+    with _cache_lock:
+        if key in _cache:
+            return _cache[key]
+    a = (render_pattern(kind, size, period, duty, count, ref) * 255 + 0.5).astype(np.uint8)
+    with _cache_lock:
+        if len(_cache) > 6:
+            _cache.pop(next(iter(_cache)))
+        _cache[key] = a
+    return a
+
+
+# -------------------------------------------------------------- loop math ---
+def _lcm_frac(a, b):
+    return Fraction(math.lcm(a.numerator, b.numerator), math.gcd(a.denominator, b.denominator))
+
+
+def loop_seconds(layers):
+    """Smallest T>0 where every spinning layer is back to an identical look."""
+    T = None
+    parts = []
+    for L in layers:
+        speed = Fraction(str(L["spin"])).limit_denominator(1000)
+        sym = symmetry(L["kind"], L.get("count", 1))
+        if speed == 0 or sym == 0:
+            parts.append(None)
+            continue
+        Ti = sym / abs(speed)
+        parts.append(float(Ti))
+        T = Ti if T is None else _lcm_frac(T, Ti)
+    return (float(T) if T is not None else None), parts
+
+
+# ------------------------------------------------------------------ render ---
+job = {"state": "idle", "progress": 0, "message": "", "output": None}
+job_lock = threading.Lock()
+cancel_flag = threading.Event()
+
+
+def layer_canvas(L, size):
+    ox, oy = int(round(L.get("x", 0))), int(round(L.get("y", 0)))
+    half = size / 2
+    reach = math.hypot(half + abs(ox), half + abs(oy))
+    big = int(math.ceil(reach * 2)) + 4
+    if (big - size) % 2:
+        big += 1
+    a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), size)
+    return Image.fromarray(a, "L"), big, ox, oy
+
+
+def layer_frame(img, big, ox, oy, size, angle):
+    rimg = img.rotate(-angle, resample=Image.Resampling.BICUBIC) if angle % 360 else img
+    left = (big - size) // 2 - ox
+    top = (big - size) // 2 - oy
+    return np.asarray(rimg.crop((left, top, left + size, top + size)), np.float32) / 255.0
+
+
+def combine(a, b, mode):
+    if mode == "xor":
+        return a + b - 2 * a * b
+    if mode == "intersect":
+        return a * b
+    return a + b - a * b
+
+
+def run_render(params):
+    try:
+        size = max(64, int(params["size"]) // 4 * 4)  # HAP needs multiples of 4
+        if not FFMPEG:
+            raise RuntimeError("ffmpeg not found. Put ffmpeg.exe next to MoireStudio.exe or add it to PATH.")
+        fps = float(params["fps"])
+        layers = params["layers"]
+        mode = params.get("mode", "union")
+        codec = params.get("codec", "hap")
+        bg = params.get("background", "transparent")
+        if params.get("duration_mode") == "loop":
+            T, _ = loop_seconds(layers)
+            if T is None:
+                raise ValueError("Nothing spins, so there is no loop. Use a fixed duration.")
+            if T > float(params.get("max_loop", 120)):
+                raise ValueError(f"Loop is {T:.1f}s, longer than the {params.get('max_loop')}s limit.")
+        else:
+            T = float(params["duration"])
+        nframes = max(1, round(T * fps))
+
+        os.makedirs(RENDER_DIR, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        name = f"moire_{layers[0]['kind']}_{layers[1]['kind']}_{stamp}.mov"
+        out = os.path.join(RENDER_DIR, name)
+        n = 2
+        while os.path.exists(out):  # never overwrite an earlier render
+            out = os.path.join(RENDER_DIR, name[:-4] + f"_{n}.mov")
+            n += 1
+        name = os.path.basename(out)
+
+        alpha = bg == "transparent"
+        if codec == "prores":
+            venc = ["-c:v", "prores_ks", "-profile:v", "4444" if alpha else "3",
+                    "-pix_fmt", "yuva444p10le" if alpha else "yuv422p10le", "-vendor", "apl0"]
+        else:
+            venc = ["-c:v", "hap", "-format", "hap_alpha" if alpha else "hap", "-chunks", "4"]
+        cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+               "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "gray",
+               "-s", f"{size}x{size}", "-r", f"{fps}", "-i", "-",
+               *venc, out]
+
+        with job_lock:
+            job.update(state="preparing", progress=0, message="Rendering pattern layers…", output=None)
+        canv = [layer_canvas(L, size) for L in layers]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        rgba = np.zeros((size, size, 4), np.uint8)
+        t0 = time.time()
+        for i in range(nframes):
+            if cancel_flag.is_set():
+                proc.stdin.close()
+                proc.kill()
+                os.remove(out) if os.path.exists(out) else None
+                with job_lock:
+                    job.update(state="idle", message="Cancelled.")
+                return
+            t = i * T / nframes  # frame nframes == frame 0, so the loop is seamless
+            fr = []
+            for L, (img, big, ox, oy) in zip(layers, canv):
+                ang = float(L.get("angle", 0)) + float(L["spin"]) * t
+                fr.append(layer_frame(img, big, ox, oy, size, ang))
+            a = np.clip(combine(fr[0], fr[1], mode), 0, 1)
+            a8 = (a * 255 + 0.5).astype(np.uint8)
+            if alpha:
+                rgba[..., 3] = a8
+                proc.stdin.write(rgba.tobytes())
+            else:
+                proc.stdin.write((255 - a8).tobytes())
+            el = time.time() - t0
+            eta = el / (i + 1) * (nframes - i - 1)
+            with job_lock:
+                job.update(state="rendering", progress=(i + 1) / nframes,
+                           message=f"Frame {i + 1}/{nframes} · {T:.2f}s @ {fps:g}fps · ~{eta:.0f}s left")
+        proc.stdin.close()
+        err = proc.stderr.read().decode(errors="replace")
+        if proc.wait() != 0:
+            raise RuntimeError("ffmpeg failed: " + err[-400:])
+        with job_lock:
+            job.update(state="done", progress=1,
+                       message=f"Saved {name} ({nframes} frames, {T:.2f}s)", output=out)
+    except Exception as e:  # report to UI
+        with job_lock:
+            job.update(state="error", message=str(e))
+
+
+# ------------------------------------------------------------ live output ---
+LIVE_BACKEND = "Syphon" if IS_MAC else "Spout"
+try:
+    from live_output import LiveOutput
+    live = LiveOutput(layer_canvas, loop_seconds)
+    LIVE_ERROR = ""
+except Exception as e:  # missing SpoutGL / syphon / OpenGL packages
+    live = None
+    LIVE_ERROR = f"{LIVE_BACKEND} unavailable: {e}"
+server_ref = {}
+
+
+def start_render(params):
+    """Start a MOV render in the background. Returns an error string or None."""
+    with job_lock:
+        if job["state"] in ("preparing", "rendering"):
+            return "A render is already running."
+        job.update(state="preparing", progress=0, message="Starting…", output=None)
+    cancel_flag.clear()
+    threading.Thread(target=run_render, args=(params,), daemon=True).start()
+    return None
+
+
+# ------------------------------------------------- shared state, OSC, updates ---
+from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore
+from osc_control import OscControl
+from updater import Updater
+
+settings = Settings()
+store = StateStore(PATTERNS, on_change=(lambda st: live.update(st)) if live else None)
+osc = OscControl(store, PATTERNS, {
+    "render": lambda: start_render(store.snapshot()["state"]),
+    "cancel": cancel_flag.set,
+})
+updater = Updater(settings, APP_VERSION, HERE, FROZEN, f"MoireStudio/{APP_VERSION}")
+
+
+def apply_settings(patch):
+    old = dict(settings.data)
+    new = settings.update(patch)
+    if (new["osc_enabled"], new["osc_port"]) != (old["osc_enabled"], old["osc_port"]) or not osc.port:
+        if new["osc_enabled"]:
+            osc.start(new["osc_port"])
+        else:
+            osc.stop()
+    if new["update_source"] != old["update_source"] and new["update_source"]:
+        updater.check_async()
+    return new
+
+
+# ------------------------------------------------------------------ server ---
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj).encode(), "application/json")
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/":
+            with open(os.path.join(HERE, "index.html"), "rb") as f:
+                return self._send(200, f.read(), "text/html; charset=utf-8")
+        if u.path == "/api/patterns":
+            return self._json(PATTERNS)
+        if u.path == "/api/pattern.png":
+            a = pattern_u8(q["kind"], int(q["size"]), float(q["period"]), float(q["duty"]),
+                           int(q.get("count", 1)), float(q["ref"]))
+            rgba = np.zeros(a.shape + (4,), np.uint8)
+            rgba[..., 3] = a
+            buf = io.BytesIO()
+            Image.fromarray(rgba, "RGBA").save(buf, "PNG", compress_level=1)
+            return self._send(200, buf.getvalue(), "image/png")
+        if u.path == "/api/config":
+            return self._json({"version": APP_VERSION, "defaults": DEFAULT_LAYERS, "ranges": RANGES,
+                               "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
+                               "platform": sys.platform})
+        if u.path == "/api/state":
+            v = int(q.get("v", -1))
+            return self._json(store.snapshot() if v < 0 else store.wait(v))
+        if u.path == "/api/osc":
+            return self._json(osc.status())
+        if u.path == "/api/update":
+            return self._json(updater.status())
+        if u.path == "/api/live":
+            st = dict(live.status) if live else {"running": False, "error": LIVE_ERROR,
+                                                  "backend": LIVE_BACKEND}
+            return self._json(st)
+        if u.path == "/api/status":
+            with job_lock:
+                return self._json(dict(job))
+        self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if u.path == "/api/loop":
+            T, parts = loop_seconds(body["layers"])
+            return self._json({"seconds": T, "layers": parts})
+        if u.path == "/api/render":
+            err = start_render(body)
+            return self._json({"error": err}, 409) if err else self._json({"ok": True})
+        if u.path == "/api/state":
+            if body.get("state", {}).get("enabled") and not live:
+                return self._json({"error": LIVE_ERROR}, 503)
+            snap = store.apply(body.get("state", {}), str(body.get("client", "web")), bool(body.get("sync")))
+            return self._json({"v": snap["v"]})
+        if u.path == "/api/settings":
+            return self._json({"settings": apply_settings(body), "osc": osc.status()})
+        if u.path == "/api/update/check":
+            updater.check_async()
+            return self._json({"ok": True})
+        if u.path == "/api/update/install":
+            try:
+                updater.install_async(lambda: threading.Thread(
+                    target=server_ref["srv"].shutdown, daemon=True).start())
+            except RuntimeError as e:
+                return self._json({"error": str(e)}, 400)
+            return self._json({"ok": True})
+        if u.path == "/api/cancel":
+            cancel_flag.set()
+            return self._json({"ok": True})
+        if u.path == "/api/open_folder":
+            os.makedirs(RENDER_DIR, exist_ok=True)
+            if IS_WIN:
+                os.startfile(RENDER_DIR)
+            else:
+                subprocess.Popen(["open" if IS_MAC else "xdg-open", RENDER_DIR])
+            return self._json({"ok": True})
+        if u.path == "/api/quit":
+            self._json({"ok": True})
+            cancel_flag.set()
+            threading.Thread(target=server_ref["srv"].shutdown, daemon=True).start()
+            return
+        self._send(404, b"not found", "text/plain")
+
+
+if __name__ == "__main__":
+    Updater.cleanup_old()
+    if settings.data["osc_enabled"]:
+        osc.start(settings.data["osc_port"])
+    if settings.data["check_updates"] and settings.data["update_source"]:
+        updater.check_async()
+    srv = None
+    for port in range(PORT, PORT + 20):  # skip ports in use (e.g. a second copy)
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            continue
+    if srv is None:
+        sys.exit("No free port found.")
+    server_ref["srv"] = srv
+    url = f"http://127.0.0.1:{port}"
+    print(f"Moire Studio running at {url}  (Ctrl+C to stop)", flush=True)
+    print(f"Renders go to {RENDER_DIR}")
+    print(f"ffmpeg: {FFMPEG or 'NOT FOUND - rendering will fail'}")
+    print(f"Moire Studio {APP_VERSION}")
+    print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
+    print(f"OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
+    print("Use the Quit button in the page, or close this window, to quit.", flush=True)
+    if "--no-browser" not in sys.argv and os.environ.get("MOIRE_NO_BROWSER") != "1":
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cancel_flag.set()
+        osc.stop()
+        if live:
+            live.stop()
+        if updater.restart_exe:  # a new version was installed: start it
+            # A PyInstaller one-file app must not pass its own runtime variables to
+            # the new copy, or the new copy tries to reuse our temp folder.
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            subprocess.Popen([updater.restart_exe], creationflags=flags, close_fds=True, env=env,
+                             cwd=os.path.dirname(updater.restart_exe))

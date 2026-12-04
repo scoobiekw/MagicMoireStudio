@@ -1,0 +1,62 @@
+#!/bin/bash
+# Build "Moire Studio.app" for macOS (live output over Syphon).
+#
+#   ./build_mac.sh                         app uses ffmpeg from Homebrew / PATH
+#   FFMPEG_BIN=/path/to/ffmpeg ./build_mac.sh
+#                                          also builds "Moire Studio (with ffmpeg).app"
+#                                          with that ffmpeg bundled inside. It must be a
+#                                          static build (e.g. from osxexperts.net or
+#                                          evermeet.cx), not Homebrew's, which needs
+#                                          Homebrew's libraries to run.
+#
+# Needs Python 3.10+ (python.org installer or Homebrew) and macOS 12+.
+# Builds for the Mac you run it on (Apple Silicon or Intel).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PY=${PYTHON:-python3}
+"$PY" -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ needed"'
+
+echo "==> Setting up build environment (.venv-mac)"
+"$PY" -m venv .venv-mac
+source .venv-mac/bin/activate
+python -m pip install --upgrade pip >/dev/null
+python -m pip install numpy pillow moderngl glcontext "syphon-python[numpy]" pyinstaller
+
+echo "==> Checking OpenGL and Syphon"
+python - <<'EOF'
+import moderngl, syphon
+ctx = moderngl.create_standalone_context(require=330)
+print("OpenGL:", ctx.info["GL_RENDERER"], ctx.info["GL_VERSION"])
+ctx.release()
+s = syphon.SyphonMetalServer("Moire Studio build check")
+s.stop()
+print("Syphon: OK")
+EOF
+
+COMMON=(--noconfirm --windowed
+        --osx-bundle-identifier com.moirestudio.app
+        --icon icon.icns
+        --add-data "index.html:."
+        --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater
+        --collect-all syphon --collect-all moderngl --collect-all glcontext
+        --exclude-module tkinter --exclude-module matplotlib
+        --exclude-module scipy --exclude-module pandas)
+
+echo "==> Building Moire Studio.app"
+pyinstaller "${COMMON[@]}" --name "Moire Studio" moire_studio.py
+
+if [ -n "${FFMPEG_BIN:-}" ]; then
+  if otool -L "$FFMPEG_BIN" | grep -qE '/opt/homebrew|/usr/local/(Cellar|opt)'; then
+    echo "!! $FFMPEG_BIN links to Homebrew libraries and won't run on other Macs."
+    echo "!! Use a static ffmpeg build to make the bundled version."
+  else
+    echo "==> Building Moire Studio (with ffmpeg).app"
+    pyinstaller "${COMMON[@]}" --name "Moire Studio (with ffmpeg)" \
+      --add-binary "$FFMPEG_BIN:." moire_studio.py
+  fi
+fi
+
+echo
+echo "Done. Apps are in: $(pwd)/dist"
+ls -1 dist | grep '\.app$'

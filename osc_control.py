@@ -1,0 +1,245 @@
+"""OSC input for Moire Studio (UDP, no extra dependencies).
+
+Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
+".../norm" with 0..1, scaled to the slider range (handy for TouchOSC faders).
+
+    /moire/a/pattern     s|i   pattern key (e.g. "spiral") or index (0..16)
+    /moire/a/spacing     f     px at output size          (alias: period)
+    /moire/a/weight      f     line weight 0.05..0.95     (alias: duty)
+    /moire/a/count       i     rays / arms / spokes
+    /moire/a/spin        f     degrees per second, + = clockwise
+    /moire/a/angle       f     start angle, degrees
+    /moire/a/x, /y       f     offset in px
+    /moire/a/<param>/norm f    0..1 mapped onto the range
+    /moire/a/<param>/reset     reset one value;  /moire/a/reset  resets the layer
+    /moire/mode          s|i   union | xor | intersect   (0, 1, 2)
+    /moire/background    s|i   transparent | white       (0, 1)
+    /moire/play          i|f   1 = play, 0 = pause (no argument toggles)
+    /moire/time          f     jump to this time in seconds
+    /moire/live          i|f   1/0 start/stop Spout or Syphon output
+    /moire/live/name     s     sender name
+    /moire/live/flip     i|f   1/0
+    /moire/size          i     output size in px
+    /moire/fps           f
+    /moire/render              start a MOV render with the current settings
+    /moire/cancel              cancel the render
+    /moire/reset               reset both layers and blend mode
+"""
+import socket
+import struct
+import threading
+import time
+from collections import deque
+
+from app_state import CHOICES, RANGES
+
+ADDRESS_HELP = [l.strip() for l in __doc__.splitlines() if l.strip().startswith("/moire")]
+
+LAYER_ALIASES = {"a": 0, "1": 0, "b": 1, "2": 1}
+PARAM_ALIASES = {"pattern": "kind", "kind": "kind", "spacing": "period", "period": "period",
+                 "weight": "duty", "duty": "duty", "count": "count", "spin": "spin",
+                 "angle": "angle", "x": "x", "y": "y"}
+
+
+# ------------------------------------------------------------------- parsing ---
+def _read_str(b, i):
+    end = b.index(b"\0", i)
+    return b[i:end].decode("utf-8", "replace"), (end + 4) & ~3
+
+
+def parse_packet(b):
+    """Yield (address, [args]) for a message or a (nested) bundle."""
+    if b.startswith(b"#bundle\0"):
+        i = 16
+        while i + 4 <= len(b):
+            (n,) = struct.unpack(">i", b[i:i + 4])
+            yield from parse_packet(b[i + 4:i + 4 + n])
+            i += 4 + n
+        return
+    addr, i = _read_str(b, 0)
+    args = []
+    if i < len(b) and b[i:i + 1] == b",":
+        tags, i = _read_str(b, i)
+        for tag in tags[1:]:
+            if tag == "i":
+                args.append(struct.unpack(">i", b[i:i + 4])[0]); i += 4
+            elif tag == "f":
+                args.append(struct.unpack(">f", b[i:i + 4])[0]); i += 4
+            elif tag == "d":
+                args.append(struct.unpack(">d", b[i:i + 8])[0]); i += 8
+            elif tag == "h":
+                args.append(struct.unpack(">q", b[i:i + 8])[0]); i += 8
+            elif tag == "s":
+                s, i = _read_str(b, i); args.append(s)
+            elif tag == "b":
+                (n,) = struct.unpack(">i", b[i:i + 4]); args.append(b[i + 4:i + 4 + n]); i += 4 + ((n + 3) & ~3)
+            elif tag == "T":
+                args.append(True)
+            elif tag == "F":
+                args.append(False)
+            elif tag in "NI":
+                args.append(None)
+    yield addr, args
+
+
+def build_message(addr, *args):
+    """Encode an OSC message (used by tests and tools)."""
+    def pad(s):
+        s = s.encode() + b"\0"
+        return s + b"\0" * (-len(s) % 4)
+    tags, data = ",", b""
+    for a in args:
+        if isinstance(a, bool):
+            tags += "T" if a else "F"
+        elif isinstance(a, int):
+            tags += "i"; data += struct.pack(">i", a)
+        elif isinstance(a, float):
+            tags += "f"; data += struct.pack(">f", a)
+        else:
+            tags += "s"; data += pad(str(a))
+    return pad(addr) + pad(tags) + data
+
+
+# ------------------------------------------------------------------- mapping ---
+def _choice(key, arg):
+    opts = CHOICES[key]
+    if isinstance(arg, str):
+        return arg.lower() if arg.lower() in opts else None
+    try:
+        return opts[int(arg)] if 0 <= int(arg) < len(opts) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _truthy(arg, current):
+    if arg is None:
+        return not current
+    if isinstance(arg, str):
+        return arg.lower() in ("1", "true", "on", "yes")
+    return float(arg) >= 0.5
+
+
+class OscControl:
+    def __init__(self, store, patterns, actions):
+        self.store = store
+        self.pattern_keys = list(patterns)
+        self.actions = actions               # {"render": fn, "cancel": fn}
+        self.log = deque(maxlen=12)
+        self.sock = None
+        self.thread = None
+        self.port = None
+        self.error = ""
+
+    # ------------------------------------------------------------- lifecycle
+    def start(self, port):
+        self.stop()
+        self.error = ""
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.bind(("0.0.0.0", int(port)))   # all interfaces, so tablets on the LAN can reach it
+            s.settimeout(0.5)
+        except OSError as e:
+            self.error = f"Can't listen on UDP {port}: {e}"
+            return False
+        self.sock, self.port = s, int(port)
+        self.thread = threading.Thread(target=self._loop, args=(s,), daemon=True)
+        self.thread.start()
+        return True
+
+    def stop(self):
+        if self.sock:
+            s, self.sock = self.sock, None
+            s.close()
+            if self.thread:
+                self.thread.join(timeout=2)
+        self.port = None
+
+    def status(self):
+        return {"running": self.sock is not None, "port": self.port, "error": self.error,
+                "log": list(self.log), "addresses": ADDRESS_HELP}
+
+    def _loop(self, s):
+        while self.sock is s:
+            try:
+                data, sender = s.recvfrom(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                for addr, args in parse_packet(data):
+                    ok = self.handle(addr, args)
+                    shown = " ".join(f"{a:.3f}" if isinstance(a, float) else str(a) for a in args)
+                    self.log.appendleft({"t": time.strftime("%H:%M:%S"), "from": sender[0],
+                                         "msg": f"{addr} {shown}".strip(), "ok": ok})
+            except Exception as e:  # malformed packet
+                self.log.appendleft({"t": time.strftime("%H:%M:%S"), "from": sender[0],
+                                     "msg": f"bad packet: {e}", "ok": False})
+
+    # -------------------------------------------------------------- dispatch
+    def handle(self, addr, args):
+        parts = [p for p in addr.lower().split("/") if p]
+        if not parts or parts[0] != "moire":
+            return False
+        parts = parts[1:]
+        arg = args[0] if args else None
+        st = self.store.snapshot()["state"]
+        apply = lambda patch, **kw: self.store.apply(patch, "osc", **kw)
+
+        if parts and parts[0] in LAYER_ALIASES:
+            i = LAYER_ALIASES[parts[0]]
+            rest = parts[1:]
+            if rest == ["reset"]:
+                self.store.reset(i, "osc"); return True
+            if not rest or rest[0] not in PARAM_ALIASES:
+                return False
+            key = PARAM_ALIASES[rest[0]]
+            mod = rest[1] if len(rest) > 1 else None
+            if mod == "reset":
+                self.store.reset((i, key), "osc"); return True
+            if key == "kind":
+                if isinstance(arg, str):
+                    kind = arg if arg in self.pattern_keys else None
+                elif mod == "norm" and arg is not None:
+                    kind = self.pattern_keys[min(len(self.pattern_keys) - 1, int(float(arg) * len(self.pattern_keys)))]
+                elif arg is not None:
+                    n = int(arg)
+                    kind = self.pattern_keys[n] if 0 <= n < len(self.pattern_keys) else None
+                else:
+                    kind = None
+                if not kind:
+                    return False
+                apply({"layers": {i: {"kind": kind}}}); return True
+            if arg is None or isinstance(arg, (str, bytes)):
+                return False
+            v = float(arg)
+            if mod == "norm":
+                lo, hi = RANGES[key]
+                v = lo + max(0.0, min(1.0, v)) * (hi - lo)
+            apply({"layers": {i: {key: v}}}); return True
+
+        head = parts[0] if parts else ""
+        if head in ("mode", "background") and len(parts) == 1:
+            c = _choice(head, arg)
+            if c is None:
+                return False
+            apply({head: c}); return True
+        if head == "play":
+            apply({"playing": _truthy(arg, st["playing"])}); return True
+        if head == "time" and arg is not None:
+            apply({"t": max(0.0, float(arg))}); return True
+        if head == "live":
+            if len(parts) == 1:
+                apply({"enabled": _truthy(arg, st["enabled"])}); return True
+            if parts[1] == "name" and isinstance(arg, str):
+                apply({"name": arg}); return True
+            if parts[1] == "flip":
+                apply({"flip": _truthy(arg, st["flip"])}); return True
+            return False
+        if head in ("size", "fps") and arg is not None:
+            apply({head: float(arg)}); return True
+        if head == "reset":
+            self.store.reset("all", "osc"); return True
+        if head in self.actions:
+            self.actions[head](); return True
+        return False
