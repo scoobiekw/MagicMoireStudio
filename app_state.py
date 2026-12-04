@@ -9,7 +9,7 @@ import time
 
 from blend import MODES, mode_name, parse_color
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 REPO = "scoobiekw/MagicMoireStudio"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
