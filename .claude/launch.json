@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "moire-dev",
-      "runtimeExecutable": "python",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["dev_server.py"],
       "port": 8795
     }
