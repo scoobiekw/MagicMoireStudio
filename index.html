@@ -236,6 +236,14 @@
     </div>
   </fieldset>
 
+  <fieldset data-box="network">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Network control</button></legend>
+    <div class="boxBody">
+      <label class="check"><input type="checkbox" id="remoteOn"> Allow control from other devices on this network</label>
+      <div class="info" id="remoteInfo">…</div>
+    </div>
+  </fieldset>
+
   <fieldset data-box="updates">
     <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Updates</button></legend>
     <div class="boxBody">
@@ -782,6 +790,23 @@ async function pollOsc() {
 $("oscOn").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, osc_port: parseInt($("oscPort").value) });
 $("oscPort").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, osc_port: parseInt($("oscPort").value) });
 
+// ---------------------------------------------------------------- network control
+// Once it's on, a phone or iPad on the same network opens this page at one of CFG.remote_urls.
+// There the computer's own settings, folders, updates and Quit are greyed out: the server refuses
+// them from another device (LOCAL_ONLY in moire_studio.py).
+const LOCAL_ONLY_IDS = ["remoteOn", "oscOn", "oscPort", "fbOn", "fbHost", "fbPort", "fbReply", "fbEcho",
+  "renderDir", "chooseDir", "openFolder", "updCheck", "updInstall", "updSource", "updAuto", "updSave", "quit"];
+function showRemote() {
+  const on = CFG.settings.remote_control, urls = CFG.remote_urls;
+  $("remoteOn").checked = on;
+  if (!CFG.local) $("remoteInfo").textContent = "You're on another device. Settings, folders, updates and Quit are only on the computer running Magic Moire Studio.";
+  else if (!on) $("remoteInfo").textContent = "Off. Turn it on to control the app from a phone or iPad on the same network.";
+  else if (!urls.length) $("remoteInfo").textContent = "On, but this computer isn't on a network.";
+  else $("remoteInfo").innerHTML = `On. On a phone or iPad on the same network, open <b>${urls.map(esc).join("</b> or <b>")}</b>.`
+    + "<br>Anyone on this network can then control the app. If the device can't connect, let Magic Moire Studio through the firewall on private networks.";
+}
+$("remoteOn").onchange = async () => { await saveSettings({ remote_control: $("remoteOn").checked }); showRemote(); };
+
 // ---------------------------------------------------------------- updates
 function esc(s) { return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 async function pollUpdate() {
@@ -972,6 +997,8 @@ function panes() {
   $("fbEcho").checked = CFG.settings.osc_feedback_echo;
   $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
   $("renderDir").value = CFG.render_dir;
+  showRemote();
+  if (!CFG.local) for (const id of LOCAL_ONLY_IDS) { $(id).disabled = true; $(id).title = "Only on the computer running Magic Moire Studio"; }
   for (const m of CFG.choices.mode) $("mode").add(new Option(CFG.mode_labels[m] || m, m));
   layers = CFG.defaults.map(d => ({ ...d }));
   buildLayer(layers[0], 0, $("layerA"));

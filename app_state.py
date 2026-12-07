@@ -309,6 +309,7 @@ DEFAULT_SETTINGS = {
     "update_source": DEFAULT_UPDATE_SOURCE,   # "github:owner/repo" or a URL to a JSON manifest
     "check_updates": True,
     "render_dir": "",                # blank: the default renders folder
+    "remote_control": False,         # other devices on the network may open the page and control
 }
 
 

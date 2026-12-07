@@ -291,7 +291,65 @@ def test_look_preset_from_before_zoom_and_curl_recalls_at_their_defaults(app):
 def test_every_control_group_on_the_page_is_a_foldable_draggable_pane(app):
     with urllib.request.urlopen(app.base + "/", timeout=10) as r:
         page = r.read().decode()
-    for name in ["preview", "layerA", "layerB", "blend", "output", "presets", "live", "osc", "updates"]:
+    for name in ["preview", "layerA", "layerB", "blend", "output", "presets", "live", "osc", "network", "updates"]:
         start = page.index(f'<fieldset data-box="{name}">')
         pane = page[start:page.index("</fieldset>", start)]
         assert 'class="grip"' in pane and 'class="fold"' in pane and 'class="boxBody' in pane, name
+
+
+def network_address():
+    """This machine's address on the network: a request made to it comes from a device that isn't
+    the computer's own loopback, as a phone's or an iPad's would."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))     # picks the outgoing interface; sends nothing
+            ip = s.getsockname()[0]
+    except OSError:
+        ip = None
+    if not ip or ip.startswith("127."):
+        pytest.skip("no network address to stand in for another device")
+    return ip
+
+
+def from_other_device(app, path, body=None):
+    """(status, reply) for a request from another device on the network."""
+    url = app.base.replace("127.0.0.1", network_address()) + path
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=10) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_other_devices_are_refused_until_control_from_the_network_is_turned_on(app):
+    assert from_other_device(app, "/")[0] == 403
+    assert from_other_device(app, "/api/state")[0] == 403
+    assert app("/api/config")["version"]          # the computer itself is never refused
+
+
+def test_with_network_control_on_another_device_opens_the_page_and_changes_the_look(app):
+    app("/api/settings", {"remote_control": True})
+    assert from_other_device(app, "/")[0] == 200
+    state = app("/api/state")["state"]
+    state["layers"][0]["spin"] = 12.5
+    status, _ = from_other_device(app, "/api/state", {"client": "ipad", "state": state})
+    assert status == 200
+    assert app("/api/state")["state"]["layers"][0]["spin"] == 12.5
+
+
+def test_another_device_cannot_change_settings_update_or_quit(app):
+    app("/api/settings", {"remote_control": True})
+    assert from_other_device(app, "/api/settings", {"update_source": "https://example.invalid/m.json"})[0] == 403
+    assert from_other_device(app, "/api/update/install", {})[0] == 403
+    assert from_other_device(app, "/api/quit", {})[0] == 403
+    assert app("/api/config")["settings"]["update_source"] != "https://example.invalid/m.json"
+
+
+def test_config_says_where_other_devices_find_the_page_and_whether_this_is_one(app):
+    port = app.base.rsplit(":", 1)[1]
+    app("/api/settings", {"remote_control": True})
+    config = app("/api/config")
+    assert f"http://{network_address()}:{port}/" in config["remote_urls"]
+    assert config["local"] is True
+    assert json.loads(from_other_device(app, "/api/config")[1])["local"] is False

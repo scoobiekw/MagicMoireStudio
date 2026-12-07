@@ -9,9 +9,11 @@ Rendering pipes frames to ffmpeg (next to the app, bundled, or on PATH). Codecs:
   prores   - ProRes 4444 with alpha (.mov)
 """
 import io
+import ipaddress
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -525,9 +527,58 @@ def apply_settings(patch):
 
 
 # ------------------------------------------------------------------ server ---
+# Another device on the network (a phone, an iPad) can open the page and control the app once
+# remote_control is on. These stay with the computer running the app: settings (the update source
+# and renders folder among them), installing updates, the folder dialogs, and quitting.
+LOCAL_ONLY = {"/api/settings", "/api/update/check", "/api/update/install", "/api/choose_folder",
+              "/api/open_folder", "/api/quit"}
+
+
+def network_addresses():
+    """This computer's IPv4 addresses on its networks, the one with the default route first."""
+    found = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))     # picks the outgoing interface; sends nothing
+            found.append(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    ips = [ipaddress.ip_address(a) for a in dict.fromkeys(found)]
+    return [str(ip) for ip in ips if not (ip.is_loopback or ip.is_link_local)]
+
+
+def remote_urls():
+    port = server_ref["srv"].server_address[1] if "srv" in server_ref else PORT
+    return [f"http://{a}:{port}/" for a in network_addresses()]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def _local(self):
+        return ipaddress.ip_address(self.client_address[0]).is_loopback
+
+    def _refused(self, path):
+        """True when this is another device's request that isn't allowed; it has been refused."""
+        if self._local():
+            return False
+        if not settings.data["remote_control"]:
+            msg = "Control from other devices is off. Turn it on in Magic Moire Studio on the computer."
+        elif path in LOCAL_ONLY:
+            msg = "Only the computer running Magic Moire Studio can do that."
+        else:
+            return False
+        if path.startswith("/api/"):
+            self._json({"error": msg}, 403)
+            return True
+        page = f"<!doctype html><meta name=viewport content='width=device-width'><p style='font:16px system-ui;padding:24px'>{msg}</p>"
+        self._send(403, page.encode(), "text/html; charset=utf-8")
+        return True
 
     def _send(self, code, body, ctype, headers=None):
         self.send_response(code)
@@ -545,6 +596,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if self._refused(u.path):
+            return
         if u.path == "/":
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
@@ -565,7 +618,8 @@ class Handler(BaseHTTPRequestHandler):
                                "round_to": ROUND_TO, "codec_names": CODEC_NAMES,
                                "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR,
                                "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS, "curled": CURLED,
-                               "trail_turns": TRAIL_TURNS})
+                               "trail_turns": TRAIL_TURNS, "local": self._local(),
+                               "remote_urls": remote_urls()})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":
@@ -592,6 +646,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        if self._refused(u.path):
+            return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if u.path == "/api/loop":
             T, parts = loop_seconds(body["layers"])
@@ -676,7 +732,8 @@ if __name__ == "__main__":
     srv = None
     for port in range(PORT, PORT + 20):  # skip ports in use (e.g. a second copy)
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            # every interface, so other devices can reach the page once remote_control is on
+            srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
             break
         except OSError:
             continue
