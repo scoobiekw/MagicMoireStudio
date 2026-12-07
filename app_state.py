@@ -7,15 +7,17 @@ import sys
 import threading
 import time
 
-from blend import MODES, mode_name, parse_color
+from blend import CURLS, MODES, bend_at, curl_target, mode_name, parse_color
 
 APP_VERSION = "1.4.0"
 REPO = "scoobiekw/MagicMoireStudio"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
 DEFAULT_LAYERS = [
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0, "on": True, "color": "#000000"},
-    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0, "on": True, "color": "#000000"},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": 4, "angle": 0, "x": 0, "y": 0, "on": True, "color": "#000000",
+     "zoom": 1, "curl": "spin"},
+    {"kind": "radial", "period": 84, "duty": 0.5, "count": 36, "spin": -6, "angle": 0, "x": 120, "y": 0, "on": True, "color": "#000000",
+     "zoom": 1, "curl": "spin"},
 ]
 
 DEFAULT_STATE = {
@@ -30,7 +32,7 @@ DEFAULT_STATE = {
 # x / y are for the default canvas; layer_ranges() gives them for the current one.
 RANGES = {
     "period": (6, 600), "duty": (0.05, 0.95), "count": (1, 180), "spin": (-90, 90),
-    "angle": (-180, 180), "x": (-1080, 1080), "y": (-1080, 1080),
+    "angle": (-180, 180), "x": (-1080, 1080), "y": (-1080, 1080), "zoom": (0.1, 10),
 }
 MAX_SIDE = 8192
 CHOICES = {
@@ -39,7 +41,10 @@ CHOICES = {
     "codec": ["hap", "prores", "png"],
     "duration_mode": ["loop", "fixed"],
 }
-LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on", "color")
+# A layer's keys that belong to the running clock, not to the look: kept out of saved state
+# and presets (phase: StateStore._fold; bend*: StateStore._curl).
+LIVE_KEYS = ("phase", "bend", "bend_t", "bend_to")
+LAYER_KEYS = ("kind", "period", "duty", "count", "spin", "angle", "x", "y", "on", "color", "zoom", "curl")
 
 
 def _clamp(v, lo, hi):
@@ -87,6 +92,7 @@ class StateStore:
             d = self.data
             before = self._motion()
             t_before = self._now()
+            curls = [(bend_at(L, t_before), float(L.get("bend_to", curl_target(L)))) for L in d["layers"]]
             if "size" in patch:                 # square shorthand (OSC /moire/size, old presets)
                 patch = {"width": patch["size"], "height": patch["size"], **patch}
             canvas_changed = False
@@ -117,6 +123,8 @@ class StateStore:
                         L["count"] = self.patterns[L["kind"]]["count"]
                 if "color" in lp:
                     L["color"] = parse_color(lp["color"], L["color"])
+                if lp.get("curl") in CURLS:
+                    L["curl"] = lp["curl"]
                 if "on" in lp and i > 0:       # layer A is always on
                     L["on"] = bool(lp["on"])
                 for k, (lo, hi) in ranges.items():
@@ -145,6 +153,7 @@ class StateStore:
                 d["name"] = str(patch["name"]).strip()[:250]
             if "t" not in patch:
                 self._fold(before, t_before)
+            self._curl(curls, t_before, settle="t" in patch)
             if sync or "t" in patch or "playing" in patch:
                 t_now = float(patch["t"]) if "t" in patch else self._now()
                 if "playing" in patch:
@@ -173,6 +182,25 @@ class StateStore:
             new = float(L["spin"])
             if new != old:
                 L["phase"] = round((float(L.get("phase", 0.0)) + (old - new) * t + 180.0) % 360.0 - 180.0, 4)
+
+    # Spiral curl (blend.bend_at): when the bend a layer settles at changes, it moves on from
+    # where it is now, so a reversal winds the arms round instead of flipping them; a second
+    # change part way through carries on from there. A jump in time settles every layer.
+    def _curl(self, before, t, settle=False):
+        for L, (now, was) in zip(self.data["layers"], before):
+            to = curl_target(L, was)
+            if settle or to == was:
+                if settle:
+                    L.pop("bend", None)
+                    L.pop("bend_t", None)
+                L["bend_to"] = to
+                continue
+            L.update(bend=round(now, 4), bend_t=round(t, 4), bend_to=to)
+
+    def settle(self):
+        """Every spiral curl where it is going, at once (a state restored at start-up)."""
+        with self.cond:
+            self._curl([(0.0, curl_target(L)) for L in self.data["layers"]], 0.0, settle=True)
 
     def reset(self, what, source):
         """what: 'all', 0 or 1 (a layer), or (layer, key)."""
@@ -219,6 +247,7 @@ class StateFile:
             return
         if isinstance(saved, dict):
             store.apply({k: v for k, v in saved.items() if k not in self.SKIP}, "saved")
+            store.settle()             # open curled the way it was left, not winding round
 
     def changed(self, state):
         with self._lock:
@@ -240,7 +269,7 @@ class StateFile:
             pending, self._pending, self._timer = self._pending, None, None
         if pending is None:
             return
-        layers = [{k: v for k, v in L.items() if k != "phase"} for L in pending.get("layers", [])]
+        layers = [{k: v for k, v in L.items() if k not in LIVE_KEYS} for L in pending.get("layers", [])]
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:

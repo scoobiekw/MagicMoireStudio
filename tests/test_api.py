@@ -227,3 +227,54 @@ def test_positive_angle_turns_the_pattern_clockwise(app):
     assert frame[150 + 100, 200] < 64
     assert frame[150, 200 + 100] > 192
     assert frame[150 - 100, 200] > 192
+
+
+def test_zoom_2_draws_circles_40_px_apart_when_spacing_is_20(app):
+    # Concentric circles scale with the spacing alone, so zooming in 2x on 20 px circles
+    # is exactly circles 40 px apart (#9).
+    zoomed = frame_with(app, {"kind": "circles", "period": 20, "duty": 0.5, "angle": 0, "x": 0, "y": 0, "zoom": 2})
+    wide = frame_with(app, {"kind": "circles", "period": 40, "duty": 0.5, "angle": 0, "x": 0, "y": 0, "zoom": 1})
+
+    assert np.abs(zoomed.astype(int) - wide).max() <= 2
+
+
+# Spiral curl (#11). A spiral turned clockwise trails its arms behind it: from the centre
+# out, each arm bends counterclockwise. One arm 40 px apart, so 50 px straight down from
+# the centre is on the arm when it bends clockwise going out and between arms when it
+# bends counterclockwise; 50 px up, the other way round.
+SPIRAL = {"kind": "spiral", "count": 1, "period": 40, "duty": 0.3, "angle": 0, "x": 0, "y": 0}
+BELOW, ABOVE = (150 + 50, 200), (150 - 50, 200)
+
+
+def test_clockwise_curl_trails_a_clockwise_turn(app):
+    frame = frame_with(app, {**SPIRAL, "curl": "cw"})
+
+    assert frame[ABOVE] < 64 and frame[BELOW] > 192
+
+
+def test_counterclockwise_curl_trails_a_counterclockwise_turn(app):
+    frame = frame_with(app, {**SPIRAL, "curl": "ccw"})
+
+    assert frame[BELOW] < 64 and frame[ABOVE] > 192
+
+
+@pytest.mark.parametrize("spin, curl", [(10, "cw"), (-10, "ccw")])
+def test_follow_spin_curls_the_way_the_spiral_turns(app, spin, curl):
+    following = frame_with(app, {**SPIRAL, "curl": "spin", "spin": spin})
+    fixed = frame_with(app, {**SPIRAL, "curl": curl, "spin": spin})
+
+    assert np.abs(following.astype(int) - fixed).max() == 0
+
+
+def test_look_preset_from_before_zoom_and_curl_recalls_at_their_defaults(app):
+    old = {"app": "Magic Moire Studio", "format": 1, "presets": {"look": {"Old spiral": {
+        "mode": "alpha", "background": "white",
+        "layers": [{"kind": "spiral", "period": 30, "duty": 0.5, "count": 1, "spin": 5, "angle": 0, "x": 0, "y": 0,
+                    "on": True, "color": "#000000"}]}}}}
+    app("/api/presets/import", old)
+    app("/api/state", {"client": "test", "state": {"layers": {"0": {"zoom": 3, "curl": "ccw"}}}})
+
+    app("/api/presets/recall", {"kind": "look", "name": "Old spiral"})
+
+    a = app("/api/state")["state"]["layers"][0]
+    assert (a["zoom"], a["curl"]) == (1, "spin")

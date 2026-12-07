@@ -119,7 +119,7 @@ def test_controller_that_connects_later_gets_every_value_on_first_contact(rig, c
     got = dict(ctl.received())
     assert got["/moire/a/spin"] == [pytest.approx(12.0)]
     assert got["/moire/mode"] == [1]
-    assert len(got) == 45                              # A 17, B 18 (with "on"), 9 globals, time
+    assert len(got) == 51                              # A 20, B 21 (with "on"), 9 globals, time
 
     store.apply({"mode": "xor"}, "page-1")             # and now it follows changes
     assert ctl.received() == [("/moire/mode", [4])]
@@ -133,7 +133,7 @@ def test_sync_resends_everything(rig, ctl):
 
     assert osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 45
+    assert len(dict(ctl.received())) == 51
 
 
 def test_preset_names_are_sent_when_presets_change_and_on_sync(rig, ctl, tmp_path):
@@ -227,4 +227,4 @@ def test_sync_request_is_answered_even_when_the_device_is_not_a_target(rig, ctl)
 
     osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 45
+    assert len(dict(ctl.received())) == 51

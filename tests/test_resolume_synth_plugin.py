@@ -18,7 +18,8 @@ CARRIER = ["pattern", "spacing", "weight", "count", "spin", "angle", "drift", "x
 NAMES = ([f"a_{n}" for n in CARRIER] + [f"b_{n}" for n in CARRIER]
          + ["mix_mode", "mix_depth", "motion_slew", "motion_sync", "motion_morph", "motion_smooth",
             "look_style", "look_soft", "look_palette", "look_cycles", "look_drift",
-            "look_color", "look_color_green", "look_color_blue", "look_bg"])
+            "look_color", "look_color_green", "look_color_blue", "look_bg",
+            "a_zoom", "a_curl", "b_zoom", "b_curl"])     # added later go last: saved decks keep their indices
 PARAM = {n: i for i, n in enumerate(NAMES)}
 A_ONLY, PER_BEAT = 6, 1
 
@@ -165,3 +166,10 @@ def test_no_smoothing_follows_at_once(host):
     host.set("a_x", 12 / 128)                                        # half a cycle: lines where the gaps were
     frame = host.draw()
     assert np.abs(coverage(frame) - (1 - app("lines"))).mean() < 0.02
+
+
+def test_carrier_zoom_and_clockwise_curl_draw_like_the_app(host):
+    lines_on_black(host, a_pattern=5, a_count=3, a_zoom=1.8, a_curl=1)     # spiral, clockwise
+    frame = host.draw()
+    want = moire_studio.render_pattern("spiral", 256, 24.0, 0.5, 3, 256, zoom=1.8, bend=-1.0)
+    assert np.abs(coverage(frame) - want).mean() < 0.01

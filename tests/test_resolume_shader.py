@@ -32,6 +32,8 @@ uniform float OffsetX;
 uniform float OffsetY;
 uniform vec3 Color;
 uniform float Background;
+uniform float Zoom;
+uniform float Curl;
 """
 VERTEX = """#version 410 core
 void main() {
@@ -70,7 +72,7 @@ def draw(gpu, width, height, **params):
     fbo.use()
     fbo.clear()
     values = {"resolution": (float(width), float(height)), "Color": (1.0, 1.0, 1.0), "Background": 0.0,
-              "Rotation": 0.0, "OffsetX": 0.0, "OffsetY": 0.0, **params}
+              "Rotation": 0.0, "OffsetX": 0.0, "OffsetY": 0.0, "Zoom": 1.0, "Bend": 1.0, **params}
     for name, v in values.items():
         if name in prog:
             prog[name].value = v
@@ -104,3 +106,17 @@ def test_rotation_and_offset_match_the_apps_png_frames(gpu):
     diff = np.abs(plugin - app)
     assert diff.mean() < 0.03
     assert (diff > 0.5).mean() < 0.01
+
+
+@pytest.mark.parametrize("kind", ["spiral", "log_spiral", "zone_plate", "dots_hex", "wavy_lines"])
+@pytest.mark.parametrize("bend", [-1.0, 0.4])
+def test_zoom_and_curl_match_the_app(gpu, kind, bend):
+    # Zoom is the plugin's parameter; Bend (the spiral curl, eased) is set by the plugin each frame
+    size, P, duty, n = 256, 24.0, 0.5, 12
+    plugin = draw(gpu, size, size, Pattern=float(KINDS.index(kind)), Spacing=P, Weight=duty, Count=float(n),
+                  Zoom=1.7, Bend=bend)
+    app = moire_studio.render_pattern(kind, size, P, duty, n, size, zoom=1.7, bend=bend)
+
+    diff = np.abs(plugin - app)
+    assert diff.mean() < 0.02
+    assert (diff > 0.5).mean() < 0.005

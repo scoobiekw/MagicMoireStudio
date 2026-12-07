@@ -15,12 +15,13 @@ import time
 from contextlib import contextmanager
 
 from app_state import CHOICES, layer_ranges
+from blend import CURLS
 from osc_control import LAYER_ALIASES, PARAM_ALIASES, build_message
 
 LAYER_NAMES = ("a", "b")
 # state key -> name in the address, as documented in osc_control.ADDRESS_HELP
 KEY_ADDR = {"kind": "pattern", "period": "spacing", "duty": "weight"}
-RANGED = ("period", "duty", "count", "spin", "angle", "x", "y")
+RANGED = ("period", "duty", "count", "spin", "angle", "x", "y", "zoom")
 PRESET_ADDR = {"look": "/moire/preset/names", "output": "/moire/output/names"}
 GLOBAL_VALUES = ("mode", "background", "play", "time", "width", "height", "fps")
 
@@ -44,6 +45,7 @@ def state_messages(state, pattern_keys):
         if L["kind"] in pattern_keys:
             out[f"{p}/pattern/index"] = [pattern_keys.index(L["kind"])]
         out[f"{p}/color"] = [L["color"].lower()]
+        out[f"{p}/curl"] = [CURLS.index(L.get("curl", "spin"))]
         if name != "a":                      # layer A is always on
             out[f"{p}/on"] = [int(bool(L.get("on", True)))]
         for key in RANGED:

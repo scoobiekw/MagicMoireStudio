@@ -12,7 +12,8 @@
 //
 // Geometry contract (as in the app): +x right, +y down, + angle turns clockwise,
 // spacing P in output pixels. q is the pixel relative to the pattern centre, already
-// rotated. CMake puts this file in front of each plugin's .frag.
+// rotated (and divided by the zoom: draw the field with spacing P * zoom, so dots
+// measure their edges in output pixels). CMake puts this file in front of each plugin's .frag.
 
 const float TAU = 6.28318530718;
 
@@ -45,8 +46,9 @@ float rotx(vec2 q, float deg)
     return q.x * cos(a) + q.y * sin(a);
 }
 
-// The pattern's phases at q. kind: index into moire_studio.PATTERNS.
-Field patternField(int kind, vec2 q, float P, float n, float ref)
+// The pattern's phases at q. kind: index into moire_studio.PATTERNS. bend: the spirals'
+// curl, -1..1 (blend.bend_at): +1 bends the arms clockwise going out, 0 straightens them.
+Field patternField(int kind, vec2 q, float P, float n, float ref, float bend)
 {
     float x = q.x, y = q.y;
     float r = length(q);
@@ -56,8 +58,8 @@ Field patternField(int kind, vec2 q, float P, float n, float ref)
     if (kind == 2) return field(vec3(r / P, 0, 0), 1, SHAPE_LINES, 1.0);                                       // circles
     if (kind == 3) return field(vec3(r * r / (P * ref), 0, 0), 1, SHAPE_LINES, 1.0);                           // zone plate
     if (kind == 4) return field(vec3(th / TAU * n, 0, 0), 1, SHAPE_LINES, 1.0);                                // radial
-    if (kind == 5) return field(vec3(r / P - n * th / TAU, 0, 0), 1, SHAPE_LINES, 1.0);                        // spiral
-    if (kind == 6) return field(vec3(log(r + 1.0) * (ref / (8.0 * P)) - n * th / TAU, 0, 0), 1, SHAPE_LINES, 1.0);  // log spiral
+    if (kind == 5) return field(vec3(bend * r / P - n * th / TAU, 0, 0), 1, SHAPE_LINES, 1.0);                 // spiral
+    if (kind == 6) return field(vec3(bend * log(r + 1.0) * (ref / (8.0 * P)) - n * th / TAU, 0, 0), 1, SHAPE_LINES, 1.0);  // log spiral
     if (kind == 7) return field(vec3(r / P, th / TAU * n, 0), 2, SHAPE_LINES, 0.5);                            // polar grid
     if (kind == 8) return field(vec3(x / P, y / P, 0), 2, SHAPE_LINES, 0.5);                                   // square grid
     if (kind == 9) return field(vec3(rotx(q, 0.0), rotx(q, 60.0), rotx(q, 120.0)) / P, 3, SHAPE_LINES, 0.4);   // triangle grid

@@ -5,10 +5,12 @@
 // CMake puts in front of this file; the FFGL quickstart prepends its header before that:
 //   #version 410 core, out vec4 fragColor, uniform vec2 resolution, and one
 //   uniform per parameter: Pattern, Spacing, Weight, Count, Spin, Angle,
-//   OffsetX, OffsetY, Color (vec3), Background.
-// Rotation (radians, Angle + accumulated Spin) is set by the plugin each frame.
+//   OffsetX, OffsetY, Color (vec3), Background, Zoom, Curl.
+// Rotation (radians, Angle + accumulated Spin) and Bend (the spirals' curl, -1..1, eased
+// as the app's blend.bend_at does) are set by the plugin each frame.
 
 uniform float Rotation;
+uniform float Bend;
 
 void main()
 {
@@ -18,8 +20,8 @@ void main()
     float c = cos(Rotation), s = sin(Rotation);
     vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);    // undo the clockwise turn
     float ref = max(resolution.x, resolution.y);
-    Field f = patternField(int(Pattern + 0.5), q, Spacing, floor(Count + 0.5), ref);
-    float a = shade(fieldSD(f, Weight, Spacing, 0.0), 0, 0.0);
+    Field f = patternField(int(Pattern + 0.5), q / Zoom, Spacing, floor(Count + 0.5), ref, Bend);
+    float a = shade(fieldSD(f, Weight, Spacing * Zoom, 0.0), 0, 0.0);
 
     int bg = int(Background + 0.5);                          // 0 transparent, 1 black, 2 white
     if (bg == 0) fragColor = vec4(Color, a);

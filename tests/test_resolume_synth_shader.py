@@ -24,7 +24,8 @@ from test_resolume_shader import VERTEX, plugin_shader  # noqa: E402
 FLOATS = ["a_pattern", "a_spacing", "a_weight", "a_count", "a_spin", "a_angle", "a_drift", "a_x", "a_y",
           "b_pattern", "b_spacing", "b_weight", "b_count", "b_spin", "b_angle", "b_drift", "b_x", "b_y",
           "mix_mode", "mix_depth", "motion_slew", "motion_sync", "motion_morph", "motion_smooth",
-          "look_style", "look_soft", "look_palette", "look_cycles", "look_drift", "look_bg"]
+          "look_style", "look_soft", "look_palette", "look_cycles", "look_drift", "look_bg",
+          "a_zoom", "a_curl", "b_zoom", "b_curl"]
 HEADER = ("#version 410 core\nout vec4 fragColor;\nuniform vec2 resolution;\nuniform vec3 look_color;\n"
           + "".join(f"uniform float {n};\n" for n in FLOATS))
 KINDS = list(moire_studio.PATTERNS)
@@ -44,9 +45,10 @@ def gpu():
     ctx.release()
 
 
-def carrier(kind="lines", spacing=24.0, weight=0.5, count=12, x=0.0, y=0.0, turn=0.0, flow=0.0):
+def carrier(kind="lines", spacing=24.0, weight=0.5, count=12, x=0.0, y=0.0, turn=0.0, flow=0.0, zoom=1.0,
+            bend=1.0):
     return {"pattern": float(KINDS.index(kind)), "count": float(count), "size": spacing, "line": weight,
-            "pos": (x, y), "turn": turn, "flow": flow}
+            "pos": (x, y), "turn": turn, "flow": flow, "zoom": zoom, "bend": bend}
 
 
 def draw(gpu, width, height, a=None, b=None, mode="a", depth=0.0, style="solid", soft=0.0,
@@ -75,7 +77,7 @@ def draw(gpu, width, height, a=None, b=None, mode="a", depth=0.0, style="solid",
         values.update({f"{side}_pat0": c["pattern"], f"{side}_n0": c["count"], f"{side}_pat1": c1["pattern"],
                        f"{side}_n1": c1["count"], f"{side}_t": 0.0, f"{side}_size": c["size"],
                        f"{side}_line": c["line"], f"{side}_pos": c["pos"], f"{side}_turn": c["turn"],
-                       f"{side}_flow": c["flow"]})
+                       f"{side}_flow": c["flow"], f"{side}_scale": c["zoom"], f"{side}_bend": c["bend"]})
     if morph:
         values[{"palette": "pal_t"}.get(morph[0], f"{morph[0]}_t")] = t
     for name, v in values.items():

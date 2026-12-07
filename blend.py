@@ -36,6 +36,39 @@ MODE_ALIASES = {"union": "alpha", "normal": "alpha", "over": "alpha", "plus": "a
                 "diff": "difference", "difference_inv": "difference_inverted", "inverted": "difference_inverted"}
 BACKGROUNDS = {"transparent": None, "white": (1.0, 1.0, 1.0), "black": (0.0, 0.0, 0.0)}
 
+# Spiral curl (#11): which way the spiral arms bend going out from the centre, as a bend
+# from -1 to 1 the spiral patterns multiply their radius term by. +1 bends them clockwise
+# going out, which trails them behind a counterclockwise turn; 0 is straight (radial).
+#   cw / ccw: curled as if turning that way, whatever the spin.
+#   spin: follows the spin, so the arms trail behind the turn. When the spin reverses the
+#   bend eases through straight to the other side over CURL_SECONDS (LiquidTurntable's
+#   kFollowMs), so the arms wind round instead of flipping. Stopped, they keep the last way.
+CURLS = ["spin", "cw", "ccw"]
+CURL_LABELS = {"spin": "Follow spin", "cw": "Clockwise", "ccw": "Counterclockwise"}
+CURL_SECONDS = 5.0      # a whole reversal, -1 to 1
+
+
+def curl_target(L, last=1.0):
+    """The bend a layer settles at. last: the bend it had, kept when a following spiral stops."""
+    curl, spin = L.get("curl", "spin"), float(L.get("spin", 0))
+    if curl == "cw" or (curl == "spin" and spin > 0):
+        return -1.0
+    if curl == "ccw" or (curl == "spin" and spin < 0):
+        return 1.0
+    return last
+
+
+def bend_at(L, t=None):
+    """A layer's bend at time t on the running clock. Mid-change a layer carries bend (where
+    the change began), bend_t (when) and bend_to (where it is going); StateStore sets them.
+    t None: where it settles (renders, which repeat a loop, don't show a passing change)."""
+    to = float(L.get("bend_to", curl_target(L)))
+    if t is None or "bend" not in L:
+        return to
+    b, step = float(L["bend"]), max(0.0, t - float(L.get("bend_t", 0))) * 2.0 / CURL_SECONDS
+    return min(to, b + step) if b < to else max(to, b - step)
+
+
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
@@ -67,6 +100,10 @@ uniform float dutyA;
 uniform float dutyB;
 uniform float countA;
 uniform float countB;
+uniform float zoomA;     // the pattern scaled about its centre (2 = twice as big)
+uniform float zoomB;
+uniform float bendA;     // spiral curl, -1..1 (bend_at)
+uniform float bendB;
 uniform float ref;       // the frame's long side, for patterns that depend on it (zone plate...)
 uniform vec2 offA;
 uniform vec2 offB;
@@ -81,25 +118,25 @@ uniform int bgOn;        // 0 = transparent output
 uniform vec3 bgCol;
 out vec4 color;
 
-float cover(int kind, float P, float duty, float n, vec2 off, float ang, vec2 p) {
+float cover(int kind, float P, float duty, float n, float zoom, float bend, vec2 off, float ang, vec2 p) {
     vec2 d = p - off;
     float c = cos(ang), s = sin(ang);
     vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);   // undo clockwise spin
-    Field f = patternField(kind, q, P, floor(n + 0.5), ref);
-    return shade(fieldSD(f, duty, P, 0.0), 0, 0.0);
+    Field f = patternField(kind, q / zoom, P, floor(n + 0.5), ref, bend);
+    return shade(fieldSD(f, duty, P * zoom, 0.0), 0, 0.0);  // dots measure their edges in output px
 }
 
 void main() {
     // image coordinates: origin at frame centre, y pointing down
     vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y) - R * 0.5;
-    float aa = cover(kindA, periodA, dutyA, countA, offA, angA, p);
+    float aa = cover(kindA, periodA, dutyA, countA, zoomA, bendA, offA, angA, p);
     vec3 prem;
     float a;
     if (hasB == 0) {
         a = aa;
         prem = colA * aa;
     } else {
-        float ab = cover(kindB, periodB, dutyB, countB, offB, angB, p);
+        float ab = cover(kindB, periodB, dutyB, countB, zoomB, bendB, offB, angB, p);
         if (mode == 4) {            // mask XOR
             a = aa * (1.0 - ab) + ab * (1.0 - aa);
             prem = colA * aa * (1.0 - ab) + colB * ab * (1.0 - aa);
@@ -137,18 +174,20 @@ def fragment_shader(webgl):
         return head + f.read() + _BODY
 
 
-def uniforms(state, layers, kinds, scale=1.0):
+def uniforms(state, layers, kinds, scale=1.0, t=None):
     """Uniform values (except offsets and angles) for the given state.
 
     kinds: the pattern names in order (moire_studio.PATTERNS). scale: frame px per
-    output px (1 for the live output; the preview is smaller)."""
+    output px (1 for the live output; the preview is smaller). t: the running clock,
+    for a spiral curl part way through a change (None: settled, as renders draw it)."""
     A = layers[0]
     B = layers[1] if len(layers) > 1 else A
     bg = BACKGROUNDS.get(state.get("background", "transparent"))
     shape = {"ref": max(float(state.get("width", 1)), float(state.get("height", 1))) * scale}
     for sfx, L in (("A", A), ("B", B)):
         shape.update({"kind" + sfx: kinds.index(L["kind"]), "period" + sfx: float(L["period"]) * scale,
-                      "duty" + sfx: float(L["duty"]), "count" + sfx: float(L.get("count", 1))})
+                      "duty" + sfx: float(L["duty"]), "count" + sfx: float(L.get("count", 1)),
+                      "zoom" + sfx: float(L.get("zoom", 1)), "bend" + sfx: bend_at(L, t)})
     return {
         **shape,
         "mode": MODES.index(mode_name(state.get("mode", "alpha")) or "alpha"),

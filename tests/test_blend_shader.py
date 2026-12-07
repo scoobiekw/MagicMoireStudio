@@ -34,8 +34,9 @@ def gpu():
     ctx.release()
 
 
-def gpu_frame(gpu, state, t):
-    """What the live output draws for this state at time t, as uint8 (top row first)."""
+def gpu_frame(gpu, state, t, live=False):
+    """What the live output draws for this state at time t, as uint8 (top row first).
+    live: t is the running clock (a curl part way through a change shows); else as renders."""
     ctx, prog, vao = gpu
     w, h = state["width"], state["height"]
     A, B = state["layers"]
@@ -47,7 +48,7 @@ def gpu_frame(gpu, state, t):
         prog["ang" + sfx].value = math.radians(layer_angle(L, t))
     prog["hasB"].value = 1 if B.get("on", True) else 0
     prog["R"].value = (float(w), float(h))
-    for k, v in blend.uniforms(state, state["layers"], KINDS).items():
+    for k, v in blend.uniforms(state, state["layers"], KINDS, t=t if live else None).items():
         prog[k].value = v
     vao.render(vertices=3)
     out = np.frombuffer(fbo.read(components=4), np.uint8).reshape(h, w, 4)[::-1]
@@ -107,3 +108,29 @@ def test_phase_turns_the_layer(gpu):
     turned["layers"][0]["angle"] += 25.0
     assert np.abs(app_frame(st, 0.7).astype(int) - app_frame(turned, 0.7)).max() == 0
     assert np.abs(gpu_frame(gpu, st, 0.7).astype(int) - gpu_frame(gpu, turned, 0.7)).max() == 0
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_pattern_zooms_the_same_on_the_gpu(gpu, kind):
+    st = state("alpha", "black", on=False)
+    st["layers"][0].update(kind=kind, count=12, zoom=1.7)
+    got = gpu_frame(gpu, st, 0.0)[..., :3].astype(np.float32)
+    want = app_frame(st, 0.0).astype(np.float32)
+    diff = np.abs(got - want) / 255
+    assert diff.mean() < 0.03
+    assert (diff.max(axis=2) > 0.5).mean() < 0.01
+
+
+@pytest.mark.parametrize("kind", ["spiral", "log_spiral"])
+def test_spiral_half_way_through_a_reversal_is_straight_radial_lines(gpu, kind):
+    # the live output draws the curl on the running clock: 2.5 s into a 5 s reversal the
+    # arms are straight, so 12 arms are the 12 radial lines the renders draw
+    st = state("alpha", "black", on=False)
+    st["layers"][0].update(kind=kind, count=12, curl="spin", spin=-7, bend=-1.0, bend_t=10.0, bend_to=1.0)
+    radial = state("alpha", "black", on=False)
+    radial["layers"][0].update(kind="radial", count=12, spin=-7)
+    got = gpu_frame(gpu, st, 12.5, live=True)[..., :3].astype(np.float32)
+    want = app_frame(radial, 12.5).astype(np.float32)
+    diff = np.abs(got - want) / 255
+    assert diff.mean() < 0.03
+    assert (diff.max(axis=2) > 0.5).mean() < 0.01

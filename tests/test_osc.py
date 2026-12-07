@@ -9,6 +9,7 @@ import pytest  # noqa: E402
 from app_state import StateStore  # noqa: E402
 from osc_control import OscControl  # noqa: E402
 from presets import PresetStore  # noqa: E402
+from blend import bend_at  # noqa: E402
 
 PATTERNS = {"radial": {"count": 36}, "spiral": {"count": 1}, "circles": {}}
 
@@ -83,3 +84,46 @@ def test_offset_norm_spans_the_canvas_edge_to_edge(osc):
 
     a = osc.state()["layers"][0]
     assert (a["x"], a["y"]) == (960, -540)
+
+
+# Spiral curl following the spin (#11): on a reversal the arms ease through straight to
+# trail the other way over blend.CURL_SECONDS (5 s), as players draw them on the running clock.
+def spiral_at(osc, spin):
+    osc.handle("/moire/a/pattern", ["spiral"])
+    osc.handle("/moire/a/spin", [spin])
+
+
+def test_reversed_spin_winds_the_spiral_round_over_five_seconds(osc):
+    spiral_at(osc, 10.0)
+    osc.handle("/moire/a/spin", [-10.0])
+
+    L, now = osc.state()["layers"][0], osc.state()["t"]
+    assert bend_at(L, now) == pytest.approx(-1.0, abs=0.01)       # still trailing the clockwise turn
+    assert bend_at(L, now + 2.5) == pytest.approx(0.0, abs=0.01)  # half way: straight
+    assert bend_at(L, now + 5.0) == pytest.approx(1.0)            # trailing the new turn
+    assert bend_at(L) == 1.0                                      # where renders draw it
+
+
+def test_a_stopped_spiral_keeps_trailing_its_last_turn(osc):
+    spiral_at(osc, -10.0)
+    osc.handle("/moire/a/spin", [0.0])
+
+    assert bend_at(osc.state()["layers"][0], osc.state()["t"] + 10) == 1.0
+
+
+def test_fixed_curl_ignores_the_spin(osc):
+    spiral_at(osc, 10.0)
+    osc.handle("/moire/a/curl", ["ccw"])
+    osc.handle("/moire/a/spin", [20.0])
+
+    L = osc.state()["layers"][0]
+    assert L["curl"] == "ccw"
+    assert bend_at(L, osc.state()["t"] + 10) == 1.0
+
+
+def test_curl_by_index_and_zoom_by_norm(osc):
+    osc.handle("/moire/b/curl", [1])
+    osc.handle("/moire/b/zoom/norm", [1.0])
+
+    b = osc.state()["layers"][1]
+    assert (b["curl"], b["zoom"]) == ("cw", 10.0)

@@ -202,7 +202,7 @@ class LiveOutput:
                     prog["ang" + sfx].value = math.radians(layer_angle(L, t_now) % 360.0)   # small for float32
                 prog["hasB"].value = 1 if LB.get("on", True) else 0
                 prog["R"].value = (float(width), float(height))
-                for k, v in blend.uniforms(P, P["layers"], self._kinds).items():
+                for k, v in blend.uniforms(P, P["layers"], self._kinds, t=t_now).items():
                     prog[k].value = v
                 vao.render(vertices=3)
                 ctx.finish()

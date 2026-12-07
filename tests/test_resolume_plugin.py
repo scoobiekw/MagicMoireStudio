@@ -25,7 +25,9 @@ FF_GET_NUM_PARAMETERS, FF_GET_PARAMETER_NAME, FF_SET_PARAMETER = 4, 5, 8
 FF_SET_BEATINFO, FF_GET_PARAM_GROUP = 38, 50
 FF_PROCESS_OPENGL, FF_INSTANTIATE_GL, FF_DEINSTANTIATE_GL = 17, 18, 19
 PARAM = {"Pattern": 0, "Spacing": 1, "Weight": 2, "Count": 3, "Spin": 4, "Angle": 5,
-         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Background": 11}
+         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Background": 11,
+         "Zoom": 12, "Curl": 13}     # added later go last, so saved compositions keep their indices
+FOLLOW_SPIN, CLOCKWISE, COUNTERCLOCKWISE = 0, 1, 2
 
 
 class Host:
@@ -120,3 +122,30 @@ def test_plugin_draws_the_apps_pattern(host):
     app = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
     assert (frame[..., 3] == 255).all()                             # opaque black background
     assert np.abs(frame[..., 0] / 255.0 - app).mean() < 0.01
+
+
+def spiral_on_black(host, **extra):
+    for name, value in {"Pattern": 5, "Spacing": 24, "Weight": 0.5, "Count": 3, "Spin": 0, "Angle": 0,
+                        "OffsetX": 0, "OffsetY": 0, "Color": 1, "Color_green": 1, "Color_blue": 1,
+                        "Background": 1, "Zoom": 1, "Curl": FOLLOW_SPIN, **extra}.items():
+        host.set(name, value)
+    return host.draw()[..., 0] / 255.0
+
+
+def spiral(bend, zoom=1.0):
+    return moire_studio.render_pattern("spiral", 256, 24.0, 0.5, 3, 256, zoom=zoom, bend=bend)
+
+
+def test_zoom_scales_the_pattern(host):
+    frame = spiral_on_black(host, Zoom=2.5, Curl=COUNTERCLOCKWISE)
+    assert np.abs(frame - spiral(1.0, zoom=2.5)).mean() < 0.01
+
+
+@pytest.mark.parametrize("curl, bend", [(CLOCKWISE, -1.0), (COUNTERCLOCKWISE, 1.0)])
+def test_fixed_curl_bends_the_arms_that_way(host, curl, bend):
+    assert np.abs(spiral_on_black(host, Curl=curl, Spin=-20) - spiral(bend)).mean() < 0.01
+
+
+def test_follow_spin_starts_trailing_the_spin_without_winding_round(host):
+    # the first frame knows the spin: a clockwise one is trailed at once (as the app opens)
+    assert np.abs(spiral_on_black(host, Spin=0.001) - spiral(-1.0)).mean() < 0.01

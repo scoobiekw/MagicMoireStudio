@@ -7,6 +7,11 @@ import copy
 import json
 import os
 
+from app_state import DEFAULT_LAYERS, LIVE_KEYS
+
+# Layer settings added after presets were first saved, at what an older preset was drawn with.
+ADDED_LATER = {k: DEFAULT_LAYERS[0][k] for k in ("zoom", "curl")}
+
 LOOK_KEYS = ("mode", "background")
 OUTPUT_KEYS = ("codec", "width", "height", "fps", "duration_mode", "duration", "max_loop")
 KINDS = ("look", "output")
@@ -42,7 +47,7 @@ class PresetStore:
         if kind == "output":
             self.presets[kind][name] = {k: state[k] for k in OUTPUT_KEYS}
         else:
-            layers = [{k: v for k, v in L.items() if k != "phase"} for L in state["layers"][:2]]  # phase: live only
+            layers = [{k: v for k, v in L.items() if k not in LIVE_KEYS} for L in state["layers"][:2]]
             self.presets[kind][name] = {"layers": copy.deepcopy(layers),
                                         **{k: state[k] for k in LOOK_KEYS}}
         self._write()
@@ -78,10 +83,10 @@ class PresetStore:
         if kind == "output":
             return dict(p)          # an old preset's "size" sets a square (see StateStore.apply)
         if target == "both":
-            return {"layers": {i: copy.deepcopy(L) for i, L in enumerate(p["layers"])},
+            return {"layers": {i: {**ADDED_LATER, **copy.deepcopy(L)} for i, L in enumerate(p["layers"])},
                     **{k: p[k] for k in LOOK_KEYS}}
         src, dst = LAYER_INDEX[source or target], LAYER_INDEX[target]
-        layer = {k: v for k, v in p["layers"][src].items() if k != "on"}
+        layer = {**ADDED_LATER, **{k: v for k, v in p["layers"][src].items() if k != "on"}}
         if dst == 1:
             layer["on"] = True          # recalling into B shows it
         return {"layers": {dst: layer}}

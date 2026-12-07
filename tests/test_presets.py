@@ -7,9 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from presets import PresetStore  # noqa: E402
 
 LAYER_RED = {"kind": "spiral", "period": 40.0, "duty": 0.3, "count": 3, "spin": 12.0, "angle": 15.0,
-             "x": -60.0, "y": 0.0, "on": True, "color": "#ff2200"}
+             "x": -60.0, "y": 0.0, "on": True, "color": "#ff2200", "zoom": 1.5, "curl": "cw"}
 LAYER_CYAN = {"kind": "circles", "period": 90.0, "duty": 0.6, "count": 1, "spin": -4.0, "angle": 0.0,
-              "x": 200.0, "y": 10.0, "on": False, "color": "#00ccff"}
+              "x": 200.0, "y": 10.0, "on": False, "color": "#00ccff", "zoom": 1.0, "curl": "spin"}
 STATE = {"layers": [LAYER_RED, LAYER_CYAN], "mode": "difference", "background": "black",
          "codec": "prores", "width": 1920, "height": 1080, "fps": 60.0, "duration_mode": "fixed", "duration": 8.0,
          "max_loop": 120.0, "enabled": True, "name": "Magic Moire Studio", "flip": False,
@@ -37,7 +37,7 @@ def test_recall_layer_a_into_layer_b_changes_only_layer_b_and_shows_it(tmp_path)
 
     assert patch == {"layers": {1: {"kind": "spiral", "period": 40.0, "duty": 0.3, "count": 3,
                                     "spin": 12.0, "angle": 15.0, "x": -60.0, "y": 0.0,
-                                    "color": "#ff2200", "on": True}}}
+                                    "color": "#ff2200", "zoom": 1.5, "curl": "cw", "on": True}}}
 
 
 def test_recall_layer_b_into_layer_a_leaves_visibility_alone(tmp_path):
@@ -48,7 +48,7 @@ def test_recall_layer_b_into_layer_a_leaves_visibility_alone(tmp_path):
 
     assert patch == {"layers": {0: {"kind": "circles", "period": 90.0, "duty": 0.6, "count": 1,
                                     "spin": -4.0, "angle": 0.0, "x": 200.0, "y": 10.0,
-                                    "color": "#00ccff"}}}
+                                    "color": "#00ccff", "zoom": 1.0, "curl": "spin"}}}
 
 
 def test_presets_are_still_there_after_a_restart(tmp_path):

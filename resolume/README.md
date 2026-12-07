@@ -33,6 +33,8 @@ The files are attached to each [release](https://github.com/scoobiekw/MagicMoire
 | **Offset X / Y** | Moves the pattern's centre: −1 to 1 goes from one edge of the composition to the other. |
 | **Colour** | The line colour (white by default). |
 | **Background** | Transparent, black or white. |
+| **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
+| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn; when Spin changes sign they ease through straight to the other side over 5 s. *Clockwise* / *Counterclockwise* fix the curl as if turning that way. |
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
 
@@ -76,7 +78,9 @@ The groups don't appear in the address, so the names carry them as a prefix, `gr
 | | `a_angle` | Angle | −180–180° |
 | | `a_drift` | Drift (lines) | −4–4 per second or beat |
 | | `a_x`, `a_y` | Offset X, Offset Y | −1–1 (edge to edge) |
-| Carrier B | `b_pattern` … `b_y` | the same for B | |
+| | `a_zoom` | Zoom | 0.1–10 (smoothed, evenly at any size) |
+| | `a_curl` | Spiral curl | Follow spin, Clockwise, Counterclockwise |
+| Carrier B | `b_pattern` … `b_y`, `b_zoom`, `b_curl` | the same for B | |
 | Mix | `mix_mode` | Mode | the modes above |
 | | `mix_depth` | Depth (shift/warp) | 0–1 |
 | Motion | `motion_slew` | Glide (s) | 0–5 |

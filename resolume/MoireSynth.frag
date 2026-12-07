@@ -19,6 +19,8 @@ uniform float b_pat0, b_pat1, b_n0, b_n1, b_t;
 uniform float a_size, a_line, b_size, b_line;   // spacing (px) and line weight, smoothed
 uniform vec2 a_pos, b_pos;                      // offsets, smoothed (-1..1 = edge to edge)
 uniform float a_turn, b_turn;                   // rotation, radians (Angle + accumulated Spin)
+uniform float a_scale, b_scale;                 // zoom: the pattern scaled about its centre, smoothed
+uniform float a_bend, b_bend;                   // the spirals' curl, -1..1, eased on a reversal
 uniform float a_flow, b_flow;                   // how far the lines have drifted, cycles
 uniform float mode0, mode1, mode_t;
 uniform float style0, style1, style_t;
@@ -47,11 +49,12 @@ struct Morph
     float t;
 };
 
-Morph shapes(vec2 q, float pat0, float pat1, float n0, float n1, float t, float P, float ref)
+// q is already divided by the zoom: draw with spacing P * zoom (morphSD).
+Morph shapes(vec2 q, float pat0, float pat1, float n0, float n1, float t, float P, float ref, float bend)
 {
     Morph m;
-    m.f0 = patternField(pick(pat0), q, P, floor(n0 + 0.5), ref);
-    m.f1 = patternField(pick(pat1), q, P, floor(n1 + 0.5), ref);
+    m.f0 = patternField(pick(pat0), q, P, floor(n0 + 0.5), ref, bend);
+    m.f1 = patternField(pick(pat1), q, P, floor(n1 + 0.5), ref, bend);
     m.t = t;
     return m;
 }
@@ -138,23 +141,23 @@ void main()
     float ref = max(resolution.x, resolution.y);
     int m0 = pick(mode0), m1 = pick(mode1);
 
-    Morph b = shapes(carrier(p, b_pos, b_turn), b_pat0, b_pat1, b_n0, b_n1, b_t, b_size, ref);
+    Morph b = shapes(carrier(p, b_pos, b_turn) / b_scale, b_pat0, b_pat1, b_n0, b_n1, b_t, b_size, ref, b_bend);
 
     // Warp bends A's space by B (growing in and out as the mode changes)
     float warp = mix(m0 == MIX_WARP ? 1.0 : 0.0, m1 == MIX_WARP ? 1.0 : 0.0, mode_t);
     vec2 qa = carrier(p, a_pos, a_turn);
-    if (warp > 0.0) qa += warp * depth * a_size * mix(push(b.f0, b_flow), push(b.f1, b_flow), b.t);
-    Morph a = shapes(qa, a_pat0, a_pat1, a_n0, a_n1, a_t, a_size, ref);
+    if (warp > 0.0) qa += warp * depth * a_size * a_scale * mix(push(b.f0, b_flow), push(b.f1, b_flow), b.t);
+    Morph a = shapes(qa / a_scale, a_pat0, a_pat1, a_n0, a_n1, a_t, a_size, ref, a_bend);
 
-    float A = look(morphSD(a, a_line, a_size, a_flow));
-    float B = look(morphSD(b, b_line, b_size, b_flow));
+    float A = look(morphSD(a, a_line, a_size * a_scale, a_flow));
+    float B = look(morphSD(b, b_line, b_size * b_scale, b_flow));
     float beat = 0.0, shifted = 0.0;
     if (m0 == MIX_MOIRE || m1 == MIX_MOIRE) beat = look(morphBeat(a, b, a_line, a_flow - b_flow));
     if (m0 == MIX_PHASE || m1 == MIX_PHASE) {                 // inside B's lines, A's lines move on by Depth cycles
         Morph s = a;
         s.f0.ph += depth * B;
         s.f1.ph += depth * B;
-        shifted = look(morphSD(s, a_line, a_size, a_flow));
+        shifted = look(morphSD(s, a_line, a_size * a_scale, a_flow));
     }
     float cov = mixed(m0, A, B, beat, shifted);
     if (mode_t > 0.0) cov = mix(cov, mixed(m1, A, B, beat, shifted), mode_t);

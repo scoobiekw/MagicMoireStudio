@@ -10,6 +10,8 @@ Layers are "a" and "b" (or "1" and "2"). Every value address also accepts
     /moire/a/spin        f     degrees per second, + = clockwise
     /moire/a/angle       f     start angle, degrees
     /moire/a/x, /y       f     offset in px (norm 0..1 = left..right / top..bottom edge)
+    /moire/a/zoom        f     pattern scale, 0.1..10 (1 = as drawn)  (alias: scale)
+    /moire/a/curl        s|i   spiral curl: spin (follow spin) | cw | ccw   (0, 1, 2)
     /moire/b/on          i|f   1/0 show or hide layer B (no argument toggles)
     /moire/a/color       s|fff "#ff8800", or r g b as 0..1 floats or 0..255 ints
     /moire/a/<param>/norm f    0..1 mapped onto the range
@@ -42,7 +44,7 @@ import time
 from collections import deque
 
 from app_state import CHOICES, layer_ranges
-from blend import mode_name, parse_color
+from blend import CURLS, mode_name, parse_color
 from presets import MissingPreset
 
 ADDRESS_HELP = [line.strip() for line in __doc__.splitlines() if line.strip().startswith("/moire")]
@@ -51,7 +53,7 @@ LAYER_ALIASES = {"a": 0, "1": 0, "b": 1, "2": 1}
 PARAM_ALIASES = {"pattern": "kind", "kind": "kind", "spacing": "period", "period": "period",
                  "weight": "duty", "duty": "duty", "count": "count", "spin": "spin",
                  "angle": "angle", "x": "x", "y": "y", "on": "on", "enable": "on", "show": "on",
-                 "color": "color", "colour": "color"}
+                 "color": "color", "colour": "color", "zoom": "zoom", "scale": "zoom", "curl": "curl"}
 
 
 # ------------------------------------------------------------------- parsing ---
@@ -115,7 +117,7 @@ def build_message(addr, *args):
 
 # ------------------------------------------------------------------- mapping ---
 def _choice(key, arg):
-    opts = CHOICES[key]
+    opts = CURLS if key == "curl" else CHOICES[key]
     if isinstance(arg, str):
         v = mode_name(arg) if key == "mode" else arg.lower()
         return v if v in opts else None
@@ -272,6 +274,11 @@ class OscControl:
                     return False            # layer A is always on
                 cur = st["layers"][i].get("on", True)
                 apply({"layers": {i: {"on": _truthy(arg, cur)}}}); return True
+            if key == "curl":
+                c = _choice("curl", arg)
+                if c is None:
+                    return False
+                apply({"layers": {i: {"curl": c}}}); return True
             if key == "kind":
                 if isinstance(arg, str):
                     kind = arg if arg in self.pattern_keys else None

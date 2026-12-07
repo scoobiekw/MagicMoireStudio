@@ -2,9 +2,12 @@
 // Put it on two layers and blend them in Resolume (Difference, Multiply...) for moire.
 //
 // The drawing is all in MoirePattern.frag (embedded at build time as kMoirePatternFrag);
-// this file declares the parameters and turns Spin into a rotation each frame.
+// this file declares the parameters and turns Spin into a rotation (and the spiral curl
+// into a bend: MoireCurl.h) each frame.
 #include <FFGLSDK.h>
+#include <algorithm>
 #include <cmath>
+#include "MoireCurl.h"
 #include "MoirePatternFrag.h"
 
 using namespace ffglqs;
@@ -43,6 +46,10 @@ public:
 		AddParam( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ) );
 		AddParam( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ) );
 		Add( ParamOption::Create( "Background", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } ) );
+		// Added later, so they go last: saved compositions keep every earlier index.
+		Add( ParamRange::Create( "Zoom", 1.0f, { 0.1f, 10.0f } ), "Zoom" );
+		curl = ParamOption::Create( "Curl", kCurls, 0 );
+		Add( curl, "Spiral curl" );
 	}
 
 	void Update() override
@@ -51,6 +58,9 @@ public:
 		spun = std::fmod( spun + (double)spin->GetValue() * deltaTime, 360.0 );
 		double degrees = angle->GetValue() + spun;
 		shader.Set( "Rotation", (float)( degrees * 3.14159265358979 / 180.0 ) );
+		// the first frame's deltaTime is the time since the clip was loaded: cap it, as Moire Synth does
+		double dt = std::min( std::max( (double)deltaTime, 0.0 ), 0.1 );
+		shader.Set( "Bend", (float)bend.Step( curl->GetValue(), spin->GetValue(), dt ) );
 	}
 
 private:
@@ -64,6 +74,8 @@ private:
 	}
 
 	std::shared_ptr< ParamRange > spin, angle;
+	std::shared_ptr< ParamOption > curl;
+	Curl bend;
 	double spun = 0.0;
 };
 

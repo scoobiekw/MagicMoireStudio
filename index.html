@@ -214,7 +214,7 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CLIENT = "web-" + Math.random().toString(36).slice(2, 10);
 const PREVIEW = 720;
-const LAYER_KEYS = ["kind", "color", "period", "duty", "count", "spin", "angle", "x", "y"];
+const LAYER_KEYS = ["kind", "color", "period", "duty", "count", "spin", "angle", "x", "y", "zoom", "curl"];
 let CFG, PATTERNS = {}, layers = [];
 let loopT = null, playing = true, t = 0, last = performance.now();
 // The running clock, read when used (not only when a frame is drawn: frames stop while the
@@ -243,9 +243,13 @@ function buildLayer(L, idx, host) {
       <input type="color" data-k="color" value="${L.color}"><span class="hex" data-hex>${L.color}</span>
       <button class="reset" data-reset="color" title="Reset to default">↺</button></div>
     ${slider("period", "Spacing (px at output size)", 1, L.period)}
+    ${slider("zoom", "Zoom (× the whole pattern)", 0.01, L.zoom)}
     ${slider("duty", "Line weight", 0.01, L.duty)}
     <div data-count>${slider("count", "Count (rays / arms / spokes)", 1, L.count)}</div>
     ${slider("spin", "Spin (°/s, + = clockwise)", 0.1, L.spin)}
+    <div data-curl><label>Spiral curl</label><div class="row">
+      <select data-k="curl">${Object.entries(CFG.curls).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <button class="reset" data-reset="curl" title="Reset to default">↺</button></div></div>
     ${slider("angle", "Start angle (°)", 0.5, L.angle)}
     ${slider("x", "Offset X (px)", 1, L.x)}
     ${slider("y", "Offset Y (px)", 1, L.y)}
@@ -253,6 +257,7 @@ function buildLayer(L, idx, host) {
   </div>`);
   host.appendChild(box);
   box.querySelector('[data-k="kind"]').value = L.kind;
+  box.querySelector('[data-k="curl"]').value = L.curl;
   const defaults = CFG.defaults[idx];
   const countRow = box.querySelector("[data-count]");
   const defaultOf = k => k === "count" && "count" in PATTERNS[L.kind] ? PATTERNS[L.kind].count : defaults[k];
@@ -261,10 +266,15 @@ function buildLayer(L, idx, host) {
     const v = L[k], d = defaultOf(k);
     if (b) b.classList.toggle("changed", typeof v === "string" ? v !== d : Math.abs(v - d) > 1e-9);
   };
-  const showCount = () => { countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none"; };
+  const curlRow = box.querySelector("[data-curl]");
+  const showCount = () => {
+    countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none";
+    curlRow.style.display = PATTERNS[L.kind].curl ? "" : "none";
+  };
 
   const set = (k, v) => {
     if (!applying && k === "spin") L.phase = foldSpin(L, v);
+    if (!applying && (k === "spin" || k === "curl")) bendCurl(L, k, v);
     if (k === "kind") {
       if (!PATTERNS[v]) return;
       L.kind = v;
@@ -281,7 +291,7 @@ function buildLayer(L, idx, host) {
     pushState();
   };
   const syncInputs = k => {
-    box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { if (i.tagName !== "SELECT") i.value = L[k]; });
+    box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = L[k]; });
     if (k === "color") box.querySelector("[data-hex]").textContent = L.color;
   };
 
@@ -296,7 +306,7 @@ function buildLayer(L, idx, host) {
   if (onBox) onBox.addEventListener("change", () => setOn(onBox.checked));
   box.addEventListener("input", e => {
     const k = e.target.dataset.k; if (!k) return;
-    if (k === "kind" || k === "color") return set(k, e.target.value);
+    if (k === "kind" || k === "color" || k === "curl") return set(k, e.target.value);
     const v = parseFloat(e.target.value);
     if (!Number.isNaN(v)) set(k, v);
   });
@@ -408,7 +418,33 @@ function applyRemote(s, adoptTime) {
 
 // Spin changes never jump: a layer turns by angle + phase + spin * t (t the running clock,
 // unwrapped), so a new spin takes back (new - old) * t in phase (as StateStore._fold does).
-function adoptPhases(s) { s.layers.forEach((rl, i) => { if (layers[i]) layers[i].phase = rl.phase || 0; }); }
+function adoptPhases(s) {
+  s.layers.forEach((rl, i) => {
+    const L = layers[i];
+    if (!L) return;
+    L.phase = rl.phase || 0;
+    for (const k of ["bend", "bend_t", "bend_to"]) { if (k in rl) L[k] = rl[k]; else delete L[k]; }
+  });
+}
+// Spiral curl (blend.bend_at): following the spin, a reversal winds the arms round through
+// straight over CFG.curl_seconds. The page starts the change at once, as StateStore._curl does.
+function curlTarget(L, last = 1) {
+  const c = L.curl || "spin";
+  if (c === "cw" || (c === "spin" && L.spin > 0)) return -1;
+  if (c === "ccw" || (c === "spin" && L.spin < 0)) return 1;
+  return last;
+}
+function bendAt(L, t) {
+  const to = L.bend_to ?? curlTarget(L);
+  if (L.bend == null) return to;
+  const step = Math.max(0, t - (L.bend_t || 0)) * 2 / CFG.curl_seconds;
+  return L.bend < to ? Math.min(to, L.bend + step) : Math.max(to, L.bend - step);
+}
+function bendCurl(L, k, v) {
+  const now = clock(), bend = bendAt(L, now), was = L.bend_to ?? curlTarget(L);
+  const to = curlTarget({ ...L, [k]: v }, was);
+  if (to !== was) Object.assign(L, { bend, bend_t: now, bend_to: to });
+}
 function foldSpin(L, spin) { return ((((L.phase || 0) + (L.spin - spin) * clock() + 180) % 360) + 360) % 360 - 180; }
 
 async function listen() {
@@ -421,7 +457,7 @@ async function listen() {
         if (fromOther || v === -1) applyRemote(j.state, (fromOther && j.time_v > timeV) || v === -1);
         // Our own change: the server folded the spin a moment after we did (pushes wait 40 ms);
         // take its phase, as the live output does, unless a newer spin is still on its way.
-        else if (j.state.layers.every((rl, i) => !layers[i] || rl.spin === layers[i].spin)) adoptPhases(j.state);
+        else if (j.state.layers.every((rl, i) => !layers[i] || (rl.spin === layers[i].spin && rl.curl === layers[i].curl))) adoptPhases(j.state);
         v = j.v; timeV = j.time_v;
       }
     } catch (e) { await sleep(1500); }
@@ -453,7 +489,7 @@ void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Positio
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   gl.useProgram(p);
   for (const sfx of "AB")
-    for (const n of ["kind", "period", "duty", "count", "off", "ang", "col"]) U[n + sfx] = gl.getUniformLocation(p, n + sfx);
+    for (const n of ["kind", "period", "duty", "count", "zoom", "bend", "off", "ang", "col"]) U[n + sfx] = gl.getUniformLocation(p, n + sfx);
   for (const n of ["ref", "R", "mode", "hasB", "bgOn", "bgCol"]) U[n] = gl.getUniformLocation(p, n);
   gl.bindVertexArray(gl.createVertexArray());
   prog = p;
@@ -479,6 +515,8 @@ function draw() {
         gl.uniform1f(U["period" + sfx], L.period * s);
         gl.uniform1f(U["duty" + sfx], L.duty);
         gl.uniform1f(U["count" + sfx], L.count);
+        gl.uniform1f(U["zoom" + sfx], L.zoom ?? 1);
+        gl.uniform1f(U["bend" + sfx], bendAt(L, t));
         gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
         gl.uniform1f(U["ang" + sfx], ((L.angle + (L.phase || 0) + L.spin * t) % 360) * Math.PI / 180);
         gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));

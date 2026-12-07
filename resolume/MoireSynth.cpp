@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "MoireCurl.h"
 #include "MoireSynthFrag.h"
 
 using namespace ffglqs;
@@ -145,6 +146,11 @@ public:
 			Add( c, nullptr, "Look" );
 		background = ParamOption::Create( "look_bg", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } );
 		Add( background, "Background", "Look" );
+
+		// Added later, so they go last (Resolume still shows them in their carrier's group):
+		// saved compositions keep every earlier index.
+		AddZoomAndCurl( "a", "Carrier A", a );
+		AddZoomAndCurl( "b", "Carrier B", b );
 	}
 
 	void Update() override
@@ -175,6 +181,8 @@ public:
 			// spacing eases in log space, so zooming feels even at any size
 			Send( p + "_size", std::exp( c->size.Step( std::log( c->spacing->GetValue() ), k ) ) );
 			Send( p + "_line", c->line.Step( c->weight->GetValue(), k ) );
+			Send( p + "_scale", std::exp( c->zoomed.Step( std::log( c->zoom->GetValue() ), k ) ) );
+			Send( p + "_bend", c->bend.Step( c->curl->GetValue(), c->spin->GetValue(), dt ) );
 			shader.Set( ( p + "_pos" ).c_str(), (float)c->x.Step( c->offsetX->GetValue(), k ),
 						(float)c->y.Step( c->offsetY->GetValue(), k ) );
 
@@ -215,10 +223,12 @@ private:
 	{
 		std::string prefix;
 		std::shared_ptr< ParamOption > pattern;
-		std::shared_ptr< ParamRange > spacing, weight, count, spin, angle, drift, offsetX, offsetY;
+		std::shared_ptr< ParamRange > spacing, weight, count, spin, angle, drift, offsetX, offsetY, zoom;
+		std::shared_ptr< ParamOption > curl;
 		Morph< 2 > shape;                 // pattern, count
-		Smooth size, line, x, y, turned;
+		Smooth size, line, x, y, turned, zoomed;
 		Motion spun, flowed;
+		Curl bend;
 	};
 
 	void AddCarrier( const std::string& p, const char* group, int pattern, float x, float drift, Carrier& c )
@@ -242,6 +252,14 @@ private:
 		Add( c.offsetX, "Offset X", group );
 		c.offsetY = ParamRange::Create( p + "_y", 0.0f, { -1.0f, 1.0f } );
 		Add( c.offsetY, "Offset Y", group );
+	}
+
+	void AddZoomAndCurl( const std::string& p, const char* group, Carrier& c )
+	{
+		c.zoom = ParamRange::Create( p + "_zoom", 1.0f, { 0.1f, 10.0f } );
+		Add( c.zoom, "Zoom", group );
+		c.curl = ParamOption::Create( p + "_curl", kCurls, 0 );
+		Add( c.curl, "Spiral curl", group );
 	}
 
 	template< typename P >

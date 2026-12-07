@@ -110,15 +110,16 @@ FFMPEG = _find_ffmpeg()
 # ---------------------------------------------------------------- patterns ---
 # Every pattern is centred on the image centre and defined so that it maps onto
 # itself under rotation by `sym` degrees (0 = any angle, i.e. fully circular).
-# "count" patterns have sym = 360 / count.
+# "count" patterns have sym = 360 / count. "curl": the spirals, whose arms the layer's
+# curl bends (blend.CURLS).
 PATTERNS = {
     "lines":              {"label": "Parallel lines",         "sym": 180},
     "wavy_lines":         {"label": "Wavy lines",             "sym": 180},
     "circles":            {"label": "Concentric circles",     "sym": 0},
     "zone_plate":         {"label": "Zone plate",             "sym": 0},
     "radial":             {"label": "Radial lines",           "count": 36},
-    "spiral":             {"label": "Spiral",                 "count": 1},
-    "log_spiral":         {"label": "Log spiral",             "count": 5},
+    "spiral":             {"label": "Spiral",                 "count": 1, "curl": True},
+    "log_spiral":         {"label": "Log spiral",             "count": 5, "curl": True},
     "polar_grid":         {"label": "Polar grid",             "count": 24},
     "square_grid":        {"label": "Square grid",            "sym": 90},
     "triangle_grid":      {"label": "Triangle grid",          "sym": 60},
@@ -162,15 +163,17 @@ def over(a, b):
     return a + b - a * b
 
 
-def render_pattern(kind, size, period, duty, count, ref):
+def render_pattern(kind, size, period, duty, count, ref, zoom=1.0, bend=1.0):
     """Alpha (float32 0..1) of a size x size image, pattern centred.
 
     period: px per cycle.  ref: the output frame size at this scale (used by
-    patterns whose shape depends on the frame, e.g. zone plate)."""
+    patterns whose shape depends on the frame, e.g. zone plate). zoom: the whole
+    pattern scaled about its centre (2 = twice as big). bend: the spirals' curl,
+    -1..1 (blend.bend_at)."""
     c = (size - 1) / 2
     y, x = np.mgrid[0:size, 0:size].astype(np.float32)
-    x -= c
-    y -= c
+    x = (x - c) / zoom
+    y = (y - c) / zoom
     P = float(period)
     n = max(1, int(count))
     r = np.hypot(x, y)
@@ -192,9 +195,9 @@ def render_pattern(kind, size, period, duty, count, ref):
     if kind == "radial":
         return stripes(th / tau * n, duty)
     if kind == "spiral":
-        return stripes(r / P - n * th / tau, duty)
+        return stripes(bend * r / P - n * th / tau, duty)
     if kind == "log_spiral":
-        return stripes(np.log(r + 1) * (ref / (8 * P)) - n * th / tau, duty)
+        return stripes(bend * np.log(r + 1) * (ref / (8 * P)) - n * th / tau, duty)
     if kind == "polar_grid":
         return over(stripes(r / P, duty * 0.5), stripes(th / tau * n, duty * 0.5))
     if kind == "square_grid":
@@ -210,12 +213,12 @@ def render_pattern(kind, size, period, duty, count, ref):
     if kind == "dots_square":
         fx = ((x / P + 0.5) % 1 - 0.5) * P
         fy = ((y / P + 0.5) % 1 - 0.5) * P
-        return np.clip(duty * 0.5 * P - np.hypot(fx, fy) + 0.5, 0, 1)
+        return np.clip((duty * 0.5 * P - np.hypot(fx, fy)) * zoom + 0.5, 0, 1)   # edge in output px
     if kind == "dots_hex":
         h = P * np.sqrt(3)
         d1 = np.hypot(((x / P + 0.5) % 1 - 0.5) * P, ((y / h + 0.5) % 1 - 0.5) * h)
         d2 = np.hypot(((x / P) % 1 - 0.5) * P, ((y / h) % 1 - 0.5) * h)
-        return np.clip(duty * 0.5 * P - np.minimum(d1, d2) + 0.5, 0, 1)
+        return np.clip((duty * 0.5 * P - np.minimum(d1, d2)) * zoom + 0.5, 0, 1)
     if kind == "concentric_squares":
         return stripes(np.maximum(np.abs(x), np.abs(y)) / P, duty)
     if kind == "concentric_diamonds":
@@ -232,12 +235,12 @@ _cache = {}
 _cache_lock = threading.Lock()
 
 
-def pattern_u8(kind, size, period, duty, count, ref):
-    key = (kind, size, round(period, 3), round(duty, 4), int(count), round(ref, 3))
+def pattern_u8(kind, size, period, duty, count, ref, zoom=1.0, bend=1.0):
+    key = (kind, size, round(period, 3), round(duty, 4), int(count), round(ref, 3), round(zoom, 4), round(bend, 4))
     with _cache_lock:
         if key in _cache:
             return _cache[key]
-    a = (render_pattern(kind, size, period, duty, count, ref) * 255 + 0.5).astype(np.uint8)
+    a = (render_pattern(kind, size, period, duty, count, ref, zoom, bend) * 255 + 0.5).astype(np.uint8)
     with _cache_lock:
         if len(_cache) > 6:
             _cache.pop(next(iter(_cache)))
@@ -285,7 +288,8 @@ def layer_canvas(L, width, height):
         big += 1
     # ref (the frame scale for zone plate etc.) is the long side, so a 1920x1080
     # frame matches the middle of a 1920x1920 one.
-    a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), max(width, height))
+    a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), max(width, height),
+                   float(L.get("zoom", 1)), bend_at(L))
     return Image.fromarray(a, "L"), big, ox, oy
 
 
@@ -468,7 +472,7 @@ def start_render(params):
 
 
 # ------------------------------------------------- shared state, OSC, updates ---
-from blend import MODE_LABELS, blend_np, fragment_shader
+from blend import CURL_LABELS, CURL_SECONDS, MODE_LABELS, bend_at, blend_np, fragment_shader
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback
@@ -560,7 +564,8 @@ class Handler(BaseHTTPRequestHandler):
                                "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
                                "platform": sys.platform, "mode_labels": MODE_LABELS, "app_dir": HERE,
                                "round_to": ROUND_TO, "codec_names": CODEC_NAMES,
-                               "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR})
+                               "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR,
+                               "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":
