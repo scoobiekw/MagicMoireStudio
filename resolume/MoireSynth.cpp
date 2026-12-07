@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include "MoireCurl.h"
+#include "MoireInfo.h"
 #include "MoireSynthFrag.h"
 
 using namespace ffglqs;
@@ -149,10 +150,6 @@ public:
 		background = ParamOption::Create( "look_bg", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } );
 		Add( background, "Background", "Look" );
 
-		// Added later, so they go last (Resolume still shows them in their carrier's group):
-		// saved compositions keep every earlier index.
-		AddZoomAndCurl( "a", "Carrier A", a );
-		AddZoomAndCurl( "b", "Carrier B", b );
 	}
 
 	void Update() override
@@ -237,11 +234,15 @@ private:
 		Curl bend;
 	};
 
+	// In the app's layer-pane order. Resolume groups only runs of parameters in one group,
+	// and saves them by name, so a new one goes with its group, not at the end.
 	void AddCarrier( const std::string& p, const char* group, int pattern, float x, float drift, Carrier& c )
 	{
 		c.prefix  = p;
 		c.pattern = ParamOption::Create( p + "_pattern", kPatterns, pattern );
 		Add( c.pattern, "Pattern", group );
+		c.zoom = ParamRange::Create( p + "_zoom", 1.0f, { 0.1f, 10.0f } );
+		Add( c.zoom, "Zoom", group );
 		c.spacing = ParamRange::Create( p + "_spacing", 40.0f, { 6.0f, 600.0f } );
 		Add( c.spacing, "Spacing (px)", group );
 		c.weight = ParamRange::Create( p + "_weight", 0.5f, { 0.05f, 0.95f } );
@@ -250,6 +251,8 @@ private:
 		Add( c.count, "Count (rays/arms)", group );
 		c.spin = ParamRange::Create( p + "_spin", 0.0f, { -90.0f, 90.0f } );
 		Add( c.spin, "Spin (deg)", group );
+		c.curl = ParamOption::Create( p + "_curl", kCurls, 0 );
+		Add( c.curl, "Spiral curl", group );
 		c.angle = ParamRange::Create( p + "_angle", 0.0f, { -180.0f, 180.0f } );
 		Add( c.angle, "Angle", group );
 		c.drift = ParamRange::Create( p + "_drift", drift, { -4.0f, 4.0f } );
@@ -258,14 +261,6 @@ private:
 		Add( c.offsetX, "Offset X", group );
 		c.offsetY = ParamRange::Create( p + "_y", 0.0f, { -1.0f, 1.0f } );
 		Add( c.offsetY, "Offset Y", group );
-	}
-
-	void AddZoomAndCurl( const std::string& p, const char* group, Carrier& c )
-	{
-		c.zoom = ParamRange::Create( p + "_zoom", 1.0f, { 0.1f, 10.0f } );
-		Add( c.zoom, "Zoom", group );
-		c.curl = ParamOption::Create( p + "_curl", kCurls, 0 );
-		Add( c.curl, "Spiral curl", group );
 	}
 
 	template< typename P >
@@ -325,7 +320,7 @@ private:
 	bool hostClock = false;
 };
 
-static PluginInstance plugin = Source::CreatePlugin< MoireSynth >( {
-	"MMSS",       // unique 4-character plugin ID
-	"Moire Synth" // name shown in Resolume's Sources list (max 16 characters)
-} );
+static PluginInstance plugin = Source::CreatePlugin< MoireSynth >( MoireInfo(
+	"MMSS",        // unique 4-character plugin ID
+	"Moire Synth", // name shown in Resolume's Sources list (max 16 characters)
+	"Two Magic Moire Studio patterns interfering" ) );

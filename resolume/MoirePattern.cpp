@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include "MoireCurl.h"
+#include "MoireInfo.h"
 #include "MoirePatternFrag.h"
 
 using namespace ffglqs;
@@ -40,6 +41,8 @@ public:
 		SetFragmentShader( kMoirePatternFrag );
 		pattern = ParamOption::Create( "Pattern", kPatterns, kRadial );
 		Add( pattern );
+		// The app's layer-pane order. Resolume saves parameters by name, so order is free.
+		Add( ParamRange::Create( "Zoom", 1.0f, { 0.1f, 10.0f } ), "Zoom" );
 		spacing = ParamRange::Create( "Spacing", 84.0f, { 6.0f, 600.0f } );
 		Add( spacing, "Spacing (px)" );
 		Add( ParamRange::Create( "Weight", 0.5f, { 0.05f, 0.95f } ), "Line weight" );
@@ -47,6 +50,8 @@ public:
 		Add( count, "Count (rays/arms)" );
 		spin = ParamRange::Create( "Spin", 4.0f, { -90.0f, 90.0f } );
 		Add( spin, "Spin (deg/s)" );
+		curl = ParamOption::Create( "Curl", kCurls, 0 );
+		Add( curl, "Spiral curl" );
 		angle = ParamRange::Create( "Angle", 0.0f, { -180.0f, 180.0f } );
 		Add( angle, "Start angle" );
 		Add( ParamRange::Create( "OffsetX", 0.0f, { -1.0f, 1.0f } ), "Offset X" );
@@ -56,10 +61,6 @@ public:
 		Add( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ), "Color green" );
 		Add( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ), "Color blue" );
 		Add( ParamOption::Create( "Blend", kBlends, 0 ), "Blend (over the clip)" );
-		Add( ParamRange::Create( "Zoom", 1.0f, { 0.1f, 10.0f } ), "Zoom" );
-		curl = ParamOption::Create( "Curl", kCurls, 0 );
-		Add( curl, "Spiral curl" );
-		// Added in 1.5 (the app's colour alpha), last so saved compositions keep their params
 		Add( ParamRange::Create( "Opacity", 1.0f, { 0.0f, 1.0f } ), "Opacity" );
 	}
 
@@ -96,7 +97,7 @@ private:
 
 // A new ID: it was a source ("MMSP") up to 1.5.0-rc.1, and Resolume can't load a saved
 // source as an effect.
-static PluginInstance plugin = Effect::CreatePlugin< MoirePattern >( {
-	"MMPE",         // unique 4-character plugin ID
-	"Moire Pattern" // name shown in Resolume's Effects list (max 16 characters)
-} );
+static PluginInstance plugin = Effect::CreatePlugin< MoirePattern >( MoireInfo(
+	"MMPE",          // unique 4-character plugin ID
+	"Moire Pattern", // name shown in Resolume's Effects list (max 16 characters)
+	"One Magic Moire Studio pattern layer, drawn over the clip" ) );

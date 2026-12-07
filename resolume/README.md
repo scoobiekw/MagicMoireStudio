@@ -28,17 +28,17 @@ Moire Pattern used to be a source (up to 1.5.0-rc.1). It's a new plugin ID now, 
 | Parameter | What it does |
 |---|---|
 | **Pattern** | One of the app's 17 patterns. |
+| **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
 | **Spacing (px)** | Distance between lines, in composition pixels (6–600). |
 | **Line weight** | How much of each spacing is line (0.05–0.95). |
 | **Count (rays/arms)** | Rays, spiral arms or spokes, for the patterns that use it (1–180). |
 | **Spin (deg/s)** | Rotation speed; + turns clockwise (−90–90). Changing it never makes the pattern jump. |
+| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn, half a turn at the frame's edge (as the app does). When Spin changes sign, the spiral slows, stops as its arms straighten and comes back the other way, over 5 s on an S-curve. *Clockwise* / *Counterclockwise* fix the curl as if turning that way, with the pattern's full winding. |
 | **Start angle** | Rotation added on top of the spin (−180–180°). Animate this for a beat-synced turn. |
 | **Offset X / Y** | Moves the pattern's centre: −1 to 1 goes from one edge of the composition to the other. |
 | **Color red / green / blue** | The line colour (white by default). |
 | **Blend (over the clip)** | How the pattern meets the picture under it, as in the app (the picture is layer A, the pattern layer B): **Alpha (over)**, **Add**, **Difference**, **Difference inverted**, **Mask: XOR** (holes where both), **Mask: intersect** (the pattern only where the picture is). On a transparent clip it's the pattern alone. |
-| **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
 | **Opacity** | How strongly the lines are drawn (0–1, 1 by default), as the alpha of a line colour in the app: 0.5 draws them as half-transparent lines would be, in every blend mode. |
-| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn, half a turn at the frame's edge (as the app does). When Spin changes sign, the spiral slows, stops as its arms straighten and comes back the other way, over 5 s on an S-curve. *Clockwise* / *Counterclockwise* fix the curl as if turning that way, with the pattern's full winding. |
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
 
@@ -75,16 +75,16 @@ The groups don't appear in the address, so the names carry them as a prefix, `gr
 | Group | Name | Shown as | Range |
 |---|---|---|---|
 | Carrier A | `a_pattern` | Pattern | the 17 patterns |
+| | `a_zoom` | Zoom | 0.1–10 (smoothed, evenly at any size) |
 | | `a_spacing` | Spacing (px) | 6–600 |
 | | `a_weight` | Line weight | 0.05–0.95 |
 | | `a_count` | Count (rays/arms) | 1–180 |
 | | `a_spin` | Spin (deg) | −90–90 per second or beat |
+| | `a_curl` | Spiral curl | Follow spin, Clockwise, Counterclockwise |
 | | `a_angle` | Angle | −180–180° |
 | | `a_drift` | Drift (lines) | −4–4 per second or beat |
 | | `a_x`, `a_y` | Offset X, Offset Y | −1–1 (edge to edge) |
-| | `a_zoom` | Zoom | 0.1–10 (smoothed, evenly at any size) |
-| | `a_curl` | Spiral curl | Follow spin, Clockwise, Counterclockwise |
-| Carrier B | `b_pattern` … `b_y`, `b_zoom`, `b_curl` | the same for B | |
+| Carrier B | `b_pattern` … `b_y` | the same for B | |
 | Mix | `mix_mode` | Mode | the modes above |
 | | `mix_depth` | Depth (shift/warp) | 0–1 |
 | Motion | `motion_slew` | Glide (s) | 0–5 |
@@ -112,6 +112,8 @@ cmake --build build/resolume --config Release
 
 Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. macOS: `build/resolume/MoirePattern.bundle` and `MoireSynth.bundle`.
 
+On Windows, `tools/install_plugins.ps1` builds them and installs them into every Resolume Arena / Avenue Extra Effects folder, backing up the old ones under `Moire plugins backup`. `-Check` only reports whether the installed plugins are the built ones (exit 1 if not). Each plugin carries its version, `Magic Moire Studio <version> (<commit>)`: the app's `APP_VERSION` and the commit built, `+modified` for uncommitted changes.
+
 ## Files
 
 | File | What it is |
@@ -120,6 +122,7 @@ Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. 
 | `MoirePattern.frag`, `MoirePattern.cpp` | Moire Pattern (effect): one field drawn and blended over the clip; parameters, Spin turned into a rotation each frame |
 | `MoireSynth.frag`, `MoireSynth.cpp` | Moire Synth: the mixes, palettes and morphs; parameters, and what's on screen each frame (rates, morphs, smoothing, beat clock) |
 | `CMakeLists.txt` | Build; embeds `MoireField.glsl` + each `.frag` into its plugin (the FFGL quickstart adds the uniforms) |
+| `MoireInfo.h` | The plugins' version and about text, from `APP_VERSION` and the commit (CMake writes `MoireVersion.h`) |
 | `MoirePattern.def`, `Info.plist.in` | Windows export list, macOS bundle info (used by both) |
 
 Tests: `tests/test_resolume_shader.py` and `tests/test_resolume_synth_shader.py` compare the shaders with the app's renderer for every pattern and check the mixes against their definitions and the physics of moiré; `tests/test_resolume_plugin.py` and `tests/test_resolume_synth_plugin.py` load the built plugins the way Resolume does: parameter names and groups, frames, and rates driven by a beat clock. They need a GPU, so they skip on CI.

@@ -14,12 +14,11 @@ import pytest
 from test_resolume_plugin import FF_GET_INFO, FF_GET_NUM_PARAMETERS, ROOT, Host, moderngl, moire_studio
 
 PLUGIN = os.environ.get("MOIRE_FFGL_SYNTH") or os.path.join(ROOT, "build", "resolume", "Release", "MoireSynth.dll")
-CARRIER = ["pattern", "spacing", "weight", "count", "spin", "angle", "drift", "x", "y"]
+CARRIER = ["pattern", "zoom", "spacing", "weight", "count", "spin", "curl", "angle", "drift", "x", "y"]
 NAMES = ([f"a_{n}" for n in CARRIER] + [f"b_{n}" for n in CARRIER]
          + ["mix_mode", "mix_depth", "motion_slew", "motion_sync", "motion_morph", "motion_smooth",
             "look_style", "look_soft", "look_palette", "look_cycles", "look_drift",
-            "look_color", "look_color_green", "look_color_blue", "look_bg",
-            "a_zoom", "a_curl", "b_zoom", "b_curl"])     # added later go last: saved decks keep their indices
+            "look_color", "look_color_green", "look_color_blue", "look_bg"])
 PARAM = {n: i for i, n in enumerate(NAMES)}
 A_ONLY, PER_BEAT = 6, 1
 
@@ -97,6 +96,17 @@ def test_look_colour_says_which_palettes_use_it(host):
 def test_parameters_sit_in_groups_named_like_their_prefix(host):
     groups = {"a": "Carrier A", "b": "Carrier B", "mix": "Mix", "motion": "Motion", "look": "Look"}
     assert [host.group(i) for i in range(len(NAMES))] == [groups[n.split("_")[0]] for n in NAMES]
+
+
+def test_each_group_is_one_run_with_zoom_at_the_top_of_its_carrier(host):
+    # Resolume starts a new section whenever the group changes, so a group split in two shows
+    # twice (#17 follow-up: Zoom and Spiral curl sat in second Carrier sections, raw-named).
+    runs = [g for i, g in enumerate(host.group(i) for i in range(len(NAMES)))
+            if i == 0 or g != host.group(i - 1)]
+    assert runs == ["Carrier A", "Carrier B", "Mix", "Motion", "Look"]
+    for p in "ab":
+        assert [host.display(PARAM[f"{p}_{n}"]) for n in ("pattern", "zoom", "spacing")] == [
+            "Pattern", "Zoom", "Spacing (px)"]
 
 
 def test_plugin_draws_carrier_a_like_the_app(host):
