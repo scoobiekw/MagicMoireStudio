@@ -64,8 +64,8 @@
   button.reset:hover { color:var(--text); border-color:var(--accent); }
   button.reset.changed { color:var(--accent); }
   .stage { display:flex; flex-direction:column; align-items:center; gap:10px; min-width:0; padding-top:6px; }
-  /* the preview square; the canvas inside keeps the output's aspect ratio (letterboxed) */
-  .canvas-wrap { position:relative; width:min(100%, calc(100vh - 240px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line);
+  /* the preview: the output's shape (canvasChanged sets --ar), as wide as the column, no taller than the window allows */
+  .canvas-wrap { --ar:1; position:relative; width:min(100%, calc((100vh - 240px) * var(--ar))); aspect-ratio:var(--ar); border-radius:6px; overflow:hidden; border:1px solid var(--line);
                  display:flex; align-items:center; justify-content:center; background:#0b0c0e; }
   /* behind the picture: a checkerboard, seen wherever the output is see-through */
   #view { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
@@ -473,7 +473,7 @@ function canvasChanged() {
   const [pw, ph] = previewDims(), v = $("view");
   v.width = pw; v.height = ph;
   if (VIEWER) { v.style.width = `min(100vw, ${pw / ph * 100}vh)`; v.style.height = "auto"; v.style.aspectRatio = `${pw} / ${ph}`; }
-  else { v.style.width = `${pw / PREVIEW * 100}%`; v.style.height = `${ph / PREVIEW * 100}%`; }
+  else { v.style.width = v.style.height = "100%"; $("wrap").style.setProperty("--ar", outW() / outH()); }
   const half = { x: outW() / 2, y: outH() / 2 };
   document.querySelectorAll('input[data-k="x"], input[data-k="y"]').forEach(i => { i.min = -half[i.dataset.k]; i.max = half[i.dataset.k]; });
   sizeNote();
