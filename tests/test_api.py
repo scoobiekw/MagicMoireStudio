@@ -288,13 +288,31 @@ def test_look_preset_from_before_zoom_and_curl_recalls_at_their_defaults(app):
     assert (a["zoom"], a["curl"]) == (1, "spin")
 
 
-def test_every_control_group_on_the_page_is_a_foldable_draggable_pane(app):
+def page(app):
     with urllib.request.urlopen(app.base + "/", timeout=10) as r:
-        page = r.read().decode()
-    for name in ["preview", "layerA", "layerB", "blend", "output", "presets", "live", "osc", "network", "updates"]:
-        start = page.index(f'<fieldset data-box="{name}">')
-        pane = page[start:page.index("</fieldset>", start)]
+        return r.read().decode()
+
+
+def test_what_is_played_live_is_in_foldable_draggable_panes(app):
+    html = page(app)
+    for name in ["layerA", "preview", "blend", "presets", "layerB"]:
+        start = html.index(f'<fieldset data-box="{name}">')
+        pane = html[start:html.index("</fieldset>", start)]
         assert 'class="grip"' in pane and 'class="fold"' in pane and 'class="boxBody' in pane, name
+
+
+@pytest.mark.parametrize("menu, controls", [
+    ("settings", ["oscOn", "fbOn", "remoteOn", "quit"]),
+    ("outputs", ["codec", "width", "render", "renderDir", "spoutOn"]),
+    ("help", ["version", "updCheck"]),
+])
+def test_the_rest_is_in_the_settings_outputs_and_help_menus(app, menu, controls):
+    html = page(app)
+    assert f'data-menu="{menu}"' in html
+    start = html.index(f'data-panel="{menu}"')
+    panel = html[start:html.index('<div class="menuPanel"', start + 1) if menu != "help" else html.index("<script>")]
+    for c in controls:
+        assert f'id="{c}"' in panel, (menu, c)
 
 
 def network_address():
