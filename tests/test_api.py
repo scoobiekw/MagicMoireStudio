@@ -321,7 +321,7 @@ def test_what_isnt_played_live_is_in_dialogs_the_menus_open(app, dialog, control
 def test_the_menu_bar_is_file_edit_view_playback_output_help(app):
     html = page(app)
     start = html.index("const MENUS = [")
-    names = re.findall(r'^  \["(\w+)", \[$', html[start:html.index("];", start)], re.M)
+    names = re.findall(r'^  \["(\w+)", \[\r?$', html[start:html.index("];", start)], re.M)   # CRLF on a CI checkout
     assert names == ["File", "Edit", "View", "Playback", "Output", "Help"]
     for label, key in [("Save look…", "Mod+S"), ("Quit", "Mod+Q"), ("Preferences…", "Mod+,"),
                        ("User guide", "F1"), ("Full screen", "F11")]:
