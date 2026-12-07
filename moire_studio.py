@@ -53,7 +53,40 @@ def _pictures_dir():
     return os.path.join(os.path.expanduser("~"), "Pictures")
 
 
-RENDER_DIR = os.environ.get("MOIRE_RENDER_DIR") or os.path.join(_pictures_dir(), "DiffPatterns", "Renders")
+DEFAULT_RENDER_DIR = os.environ.get("MOIRE_RENDER_DIR") or os.path.join(_pictures_dir(), "DiffPatterns", "Renders")
+
+
+def render_dir():
+    """Where renders go: the folder chosen in the page (#6), else the default."""
+    chosen = settings.data.get("render_dir", "").strip()
+    return os.path.expanduser(chosen) if chosen else DEFAULT_RENDER_DIR
+
+
+def choose_folder(start):
+    """Asks for a folder with the system's own dialog. Returns its path, or "" if cancelled."""
+    if IS_WIN:
+        ps = ("Add-Type -AssemblyName System.Windows.Forms;"
+              "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+              "$d.Description = 'Folder for Magic Moire Studio renders';"
+              "$d.SelectedPath = $env:MOIRE_START;"
+              "$o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
+              "if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }")
+        cmd = ["powershell", "-NoProfile", "-STA", "-Command", ps]
+        flags = subprocess.CREATE_NO_WINDOW
+    elif IS_MAC:
+        cmd = ["osascript", "-e", 'set here to (POSIX file (system attribute "MOIRE_START")) as alias',
+               "-e", 'POSIX path of (choose folder with prompt "Folder for Magic Moire Studio renders"'
+                     " default location here)"]
+        flags = 0
+    else:
+        cmd = ["zenity", "--file-selection", "--directory", "--filename", start + "/"]
+        flags = 0
+    env = dict(os.environ, MOIRE_START=start if os.path.isdir(start) else os.path.expanduser("~"))
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env, creationflags=flags, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("No folder dialog is available here: type the folder's path instead.")
+    return r.stdout.strip().rstrip("/") if r.returncode == 0 else ""
 
 
 def _find_ffmpeg():
@@ -278,17 +311,17 @@ def render_frame(layers, canvases, width, height, t, mode, background="transpare
     """One coloured frame at time t: uint8 RGBA (transparent) or RGB (opaque background)."""
     fr = []
     for L, (img, big, ox, oy) in zip(layers, canvases):
-        ang = float(L.get("angle", 0)) + float(L["spin"]) * t
+        ang = float(L.get("angle", 0)) + float(L.get("phase", 0)) + float(L["spin"]) * t
         fr.append(np.clip(layer_frame(img, big, ox, oy, width, height, ang), 0, 1))
     col_b = layers[1].get("color") if len(layers) > 1 else None
     return blend_np(fr[0], fr[1] if len(fr) > 1 else None, layers[0].get("color"), col_b, mode, background)
 
 
 def _unique_path(base, ext):
-    """RENDER_DIR/base.ext, adding _2, _3... rather than overwriting."""
-    out, n = os.path.join(RENDER_DIR, base + ext), 2
+    """render_dir()/base.ext, adding _2, _3... rather than overwriting."""
+    out, n = os.path.join(render_dir(), base + ext), 2
     while os.path.exists(out):
-        out = os.path.join(RENDER_DIR, f"{base}_{n}{ext}")
+        out = os.path.join(render_dir(), f"{base}_{n}{ext}")
         n += 1
     return out
 
@@ -318,7 +351,7 @@ def export_png(params, t):
     canv = [layer_canvas(L, width, height) for L in layers]
     img = render_frame(layers, canv, width, height, float(t), params.get("mode", "alpha"),
                        params.get("background", "transparent"))
-    os.makedirs(RENDER_DIR, exist_ok=True)
+    os.makedirs(render_dir(), exist_ok=True)
     out = _unique_path(_base_name(layers) + f"_t{float(t):.2f}s", ".png")
     Image.fromarray(img, "RGBA" if img.shape[2] == 4 else "RGB").save(out, optimize=True)
     return out
@@ -345,7 +378,7 @@ def run_render(params):
             T = float(params["duration"])
         nframes = max(1, round(T * fps))
 
-        os.makedirs(RENDER_DIR, exist_ok=True)
+        os.makedirs(render_dir(), exist_ok=True)
         alpha = bg == "transparent"
         if codec == "png":   # numbered PNG frames in a folder of their own
             out = _unique_path(_base_name(layers), "")
@@ -415,7 +448,7 @@ def run_render(params):
 LIVE_BACKEND = "Syphon" if IS_MAC else "Spout"
 try:
     from live_output import LiveOutput
-    live = LiveOutput(layer_canvas, loop_seconds, lambda P: canvas_size(P, ROUND_TO["live"]))
+    live = LiveOutput(list(PATTERNS), lambda P: canvas_size(P, ROUND_TO["live"]))
     LIVE_ERROR = ""
 except Exception as e:  # missing SpoutGL / syphon / OpenGL packages
     live = None
@@ -436,7 +469,7 @@ def start_render(params):
 
 # ------------------------------------------------- shared state, OSC, updates ---
 from blend import MODE_LABELS, blend_np, fragment_shader
-from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateStore, config_dir
+from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback
 from updater import Updater
@@ -445,6 +478,7 @@ from presets import KINDS, MissingPreset, PresetStore
 settings = Settings()
 presets = PresetStore(os.path.join(config_dir(), "presets.json"))
 store = StateStore(PATTERNS)
+saved_state = StateFile(os.path.join(config_dir(), "state.json"))
 feedback = OscFeedback(list(PATTERNS), lambda: store.snapshot()["state"], presets)
 
 
@@ -452,9 +486,11 @@ def _on_change(st):
     if live:
         live.update(st)
     feedback.on_change(st)
+    saved_state.changed(st)
 
 
 store.on_change = _on_change
+saved_state.restore(store)       # pick up where the last session left off (#10)
 osc = OscControl(store, PATTERNS, {
     "render": lambda: start_render(store.snapshot()["state"]),
     "cancel": cancel_flag.set,
@@ -523,7 +559,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"version": APP_VERSION, "defaults": DEFAULT_LAYERS, "ranges": RANGES,
                                "choices": CHOICES, "backend": LIVE_BACKEND, "settings": settings.data,
                                "platform": sys.platform, "mode_labels": MODE_LABELS, "app_dir": HERE,
-                               "round_to": ROUND_TO, "codec_names": CODEC_NAMES})
+                               "round_to": ROUND_TO, "codec_names": CODEC_NAMES,
+                               "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":
@@ -570,7 +607,8 @@ class Handler(BaseHTTPRequestHandler):
             snap = store.apply(body.get("state", {}), str(body.get("client", "web")), bool(body.get("sync")))
             return self._json({"v": snap["v"]})
         if u.path == "/api/settings":
-            return self._json({"settings": apply_settings(body), "osc": osc.status()})
+            return self._json({"settings": apply_settings(body), "osc": osc.status(),
+                               "render_dir": render_dir()})
         if u.path == "/api/update/check":
             updater.check_async()
             return self._json({"ok": True})
@@ -584,12 +622,17 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/cancel":
             cancel_flag.set()
             return self._json({"ok": True})
+        if u.path == "/api/choose_folder":
+            try:
+                return self._json({"path": choose_folder(render_dir())})
+            except RuntimeError as e:
+                return self._json({"error": str(e)}, 501)
         if u.path == "/api/open_folder":
-            os.makedirs(RENDER_DIR, exist_ok=True)
+            os.makedirs(render_dir(), exist_ok=True)
             if IS_WIN:
-                os.startfile(RENDER_DIR)
+                os.startfile(render_dir())
             else:
-                subprocess.Popen(["open" if IS_MAC else "xdg-open", RENDER_DIR])
+                subprocess.Popen(["open" if IS_MAC else "xdg-open", render_dir()])
             return self._json({"ok": True})
         if u.path == "/api/presets/save":
             presets.save(body["kind"], body["name"], store.snapshot()["state"])
@@ -637,7 +680,7 @@ if __name__ == "__main__":
     server_ref["srv"] = srv
     url = f"http://127.0.0.1:{port}"
     print(f"Magic Moire Studio running at {url}  (Ctrl+C to stop)", flush=True)
-    print(f"Renders go to {RENDER_DIR}")
+    print(f"Renders go to {render_dir()}")
     print(f"ffmpeg: {FFMPEG or 'NOT FOUND - rendering will fail'}")
     print(f"Magic Moire Studio {APP_VERSION}, serving {HERE}")
     print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
@@ -653,6 +696,7 @@ if __name__ == "__main__":
         cancel_flag.set()
         osc.stop()
         feedback.close()
+        saved_state.flush()
         if live:
             live.stop()
         if updater.restart_exe:  # a new version was installed: start it

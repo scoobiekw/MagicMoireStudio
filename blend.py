@@ -5,16 +5,20 @@ The same maths runs in three places so they always agree:
   * the live Spout/Syphon output (GL)   - fragment_shader(webgl=False)
   * MOV / PNG renders (NumPy)           - blend_np()
 
-The patterns themselves are drawn by moire_studio.render_pattern() for all three, and
-again in GLSL for the Resolume plugins (resolume/MoireField.glsl, shared by Moire Pattern
-and Moire Synth): a pattern change goes in both. tests/test_resolume_shader.py and
-tests/test_resolume_synth_shader.py compare them. Moire Synth's mixes, styles, palettes
-and rates are its own, not the app's.
+The patterns themselves are drawn twice, and the two must agree:
+  * NumPy, moire_studio.render_pattern(): MOV / PNG renders.
+  * GLSL, resolume/MoireField.glsl: drawn procedurally on the GPU by the browser
+    preview and the live output (this shader includes it), and by both Resolume
+    plugins. One file, so the app and the plugins stay in sync.
+A pattern change goes in both. tests/test_resolume_shader.py compares them, and
+tests/test_blend_shader.py checks this shader against blend_np(). Moire Synth's mixes,
+styles, palettes and rates are its own, not the app's.
 
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the
 layers overlap, then the result is composited source-over.
 """
+import os
 import re
 
 import numpy as np
@@ -52,11 +56,18 @@ def mode_name(v):
 
 
 # ------------------------------------------------------------------- GLSL ---
+FIELD_GLSL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resolume", "MoireField.glsl")
+
 _BODY = """
-uniform sampler2D texA;
-uniform sampler2D texB;
-uniform float bigA;
-uniform float bigB;
+uniform int kindA;       // index into moire_studio.PATTERNS
+uniform int kindB;
+uniform float periodA;   // px at this frame's scale
+uniform float periodB;
+uniform float dutyA;
+uniform float dutyB;
+uniform float countA;
+uniform float countB;
+uniform float ref;       // the frame's long side, for patterns that depend on it (zone plate...)
 uniform vec2 offA;
 uniform vec2 offB;
 uniform float angA;
@@ -70,24 +81,25 @@ uniform int bgOn;        // 0 = transparent output
 uniform vec3 bgCol;
 out vec4 color;
 
-float cover(sampler2D t, float big, vec2 off, float ang, vec2 p) {
+float cover(int kind, float P, float duty, float n, vec2 off, float ang, vec2 p) {
     vec2 d = p - off;
     float c = cos(ang), s = sin(ang);
     vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);   // undo clockwise spin
-    return texture(t, (q + big * 0.5) / big).COV;
+    Field f = patternField(kind, q, P, floor(n + 0.5), ref);
+    return shade(fieldSD(f, duty, P, 0.0), 0, 0.0);
 }
 
 void main() {
     // image coordinates: origin at frame centre, y pointing down
     vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y) - R * 0.5;
-    float aa = cover(texA, bigA, offA, angA, p);
+    float aa = cover(kindA, periodA, dutyA, countA, offA, angA, p);
     vec3 prem;
     float a;
     if (hasB == 0) {
         a = aa;
         prem = colA * aa;
     } else {
-        float ab = cover(texB, bigB, offB, angB, p);
+        float ab = cover(kindB, periodB, dutyB, countB, offB, angB, p);
         if (mode == 4) {            // mask XOR
             a = aa * (1.0 - ab) + ab * (1.0 - aa);
             prem = colA * aa * (1.0 - ab) + colB * ab * (1.0 - aa);
@@ -119,17 +131,26 @@ void main() {
 
 
 def fragment_shader(webgl):
-    """WebGL 2 reads coverage from the PNG's alpha; desktop GL from a 1-channel texture."""
+    """The blend shader for WebGL 2 (the preview) or desktop GL 3.3 (the live output)."""
     head = "#version 300 es\nprecision highp float;\nprecision highp int;\n" if webgl else "#version 330\n"
-    return head + _BODY.replace(".COV", ".a" if webgl else ".r")
+    with open(FIELD_GLSL, encoding="utf-8") as f:
+        return head + f.read() + _BODY
 
 
-def uniforms(state, layers):
-    """Uniform values (except textures / geometry) for the given state."""
+def uniforms(state, layers, kinds, scale=1.0):
+    """Uniform values (except offsets and angles) for the given state.
+
+    kinds: the pattern names in order (moire_studio.PATTERNS). scale: frame px per
+    output px (1 for the live output; the preview is smaller)."""
     A = layers[0]
     B = layers[1] if len(layers) > 1 else A
     bg = BACKGROUNDS.get(state.get("background", "transparent"))
+    shape = {"ref": max(float(state.get("width", 1)), float(state.get("height", 1))) * scale}
+    for sfx, L in (("A", A), ("B", B)):
+        shape.update({"kind" + sfx: kinds.index(L["kind"]), "period" + sfx: float(L["period"]) * scale,
+                      "duty" + sfx: float(L["duty"]), "count" + sfx: float(L.get("count", 1))})
     return {
+        **shape,
         "mode": MODES.index(mode_name(state.get("mode", "alpha")) or "alpha"),
         "colA": hex_rgb(A.get("color")),
         "colB": hex_rgb(B.get("color")),

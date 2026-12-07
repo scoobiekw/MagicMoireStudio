@@ -42,7 +42,8 @@ class PresetStore:
         if kind == "output":
             self.presets[kind][name] = {k: state[k] for k in OUTPUT_KEYS}
         else:
-            self.presets[kind][name] = {"layers": copy.deepcopy(state["layers"][:2]),
+            layers = [{k: v for k, v in L.items() if k != "phase"} for L in state["layers"][:2]]  # phase: live only
+            self.presets[kind][name] = {"layers": copy.deepcopy(layers),
                                         **{k: state[k] for k in LOOK_KEYS}}
         self._write()
 
