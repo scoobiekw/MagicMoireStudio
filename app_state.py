@@ -9,7 +9,7 @@ import time
 
 from blend import CURLS, MODES, background_color, bend_at, curl_target, layer_turn, mode_name, parse_color
 
-APP_VERSION = "1.5.0-rc.4"
+APP_VERSION = "1.5.0"
 REPO = "scoobiekw/MagicMoireStudio"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
