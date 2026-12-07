@@ -23,6 +23,16 @@ def launch_mode(argv, env, open_in_browser):
     return "window"
 
 
+class WindowApi:
+    """What the page can ask of its window, as window.pywebview.api.* (View > Full screen).
+    pywebview shows the page every public attribute, so the window itself stays private."""
+    def __init__(self):
+        self._window = None
+
+    def fullscreen(self):
+        self._window.toggle_fullscreen()
+
+
 def run(url, stopped, stop, storage):
     """Shows url in a window until it's closed (then calls stop()) or stopped is set
     (the server has stopped: Quit in the page, or an update restart).
@@ -36,8 +46,10 @@ def run(url, stopped, stop, storage):
         return False
     # Links that open a new tab (the viewer, "Open in your browser") go to the system browser.
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    api = WindowApi()
     window = webview.create_window(TITLE, url, maximized=True, min_size=(720, 480),
-                                   background_color="#0b0c0e")
+                                   background_color="#0b0c0e", js_api=api)
+    api._window = window
 
     def close_when_stopped():
         stopped.wait()

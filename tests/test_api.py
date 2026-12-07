@@ -1,6 +1,7 @@
 """HTTP API seam: a real Magic Moire Studio server, with its own settings folder."""
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -301,18 +302,34 @@ def test_what_is_played_live_is_in_foldable_draggable_panes(app):
         assert 'class="grip"' in pane and 'class="fold"' in pane and 'class="boxBody' in pane, name
 
 
-@pytest.mark.parametrize("menu, controls", [
-    ("settings", ["oscOn", "fbOn", "remoteOn", "quit"]),
-    ("outputs", ["codec", "width", "render", "renderDir", "spoutOn"]),
-    ("help", ["version", "updCheck"]),
+@pytest.mark.parametrize("dialog, controls", [
+    ("prefs", ["oscOn", "fbOn", "renderDir", "browserOn", "remoteOn", "updSource"]),
+    ("output", ["codec", "width", "duration_mode", "render", "savePng", "spoutOn"]),
+    ("osc", ["oscLog", "oscAddr"]),
+    ("updates", ["updateInfo", "updCheck"]),
+    ("about", ["version"]),
 ])
-def test_the_rest_is_in_the_settings_outputs_and_help_menus(app, menu, controls):
+def test_what_isnt_played_live_is_in_dialogs_the_menus_open(app, dialog, controls):
     html = page(app)
-    assert f'data-menu="{menu}"' in html
-    start = html.index(f'data-panel="{menu}"')
-    panel = html[start:html.index('<div class="menuPanel"', start + 1) if menu != "help" else html.index("<script>")]
+    start = html.index(f'data-dialog="{dialog}"')
+    box = html[start:html.index('<div class="dlg"', start + 1) if dialog != "about" else html.index("<script>")]
     for c in controls:
-        assert f'id="{c}"' in panel, (menu, c)
+        assert f'id="{c}"' in box, (dialog, c)
+    assert f'dialog("{dialog}"' in html         # a menu command opens it
+
+
+def test_the_menu_bar_is_file_edit_view_playback_output_help(app):
+    html = page(app)
+    start = html.index("const MENUS = [")
+    names = re.findall(r'^  \["(\w+)", \[$', html[start:html.index("];", start)], re.M)
+    assert names == ["File", "Edit", "View", "Playback", "Output", "Help"]
+    for label, key in [("Save look…", "Mod+S"), ("Quit", "Mod+Q"), ("Preferences…", "Mod+,"),
+                       ("User guide", "F1"), ("Full screen", "F11")]:
+        assert re.search(rf'label: "{re.escape(label)}", key: "{re.escape(key)}"', html), label
+
+
+def test_new_look_starts_from_the_apps_own_defaults(app):
+    assert app("/api/config")["look_defaults"] == {"mode": "alpha", "background": "#00000000"}
 
 
 def network_address():

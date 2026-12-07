@@ -475,7 +475,7 @@ def start_render(params):
 
 # ------------------------------------------------- shared state, OSC, updates ---
 from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, TRAIL_TURNS, blend_np, curl_at, fragment_shader, opaque
-from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
+from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, DEFAULT_STATE, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback
 from updater import Updater
@@ -622,7 +622,8 @@ class Handler(BaseHTTPRequestHandler):
                                "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR,
                                "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS, "curled": CURLED,
                                "trail_turns": TRAIL_TURNS, "local": self._local(),
-                               "remote_urls": remote_urls()})
+                               "remote_urls": remote_urls(),
+                               "look_defaults": {k: DEFAULT_STATE[k] for k in ("mode", "background")}})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":

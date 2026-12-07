@@ -17,16 +17,31 @@
   .gutter::after { content:""; position:absolute; left:7px; top:0; bottom:16px; width:2px; border-radius:1px; }
   .gutter:hover::after, .gutter.drag::after { background:var(--accent); }
   @media (pointer:coarse) { .gutter { flex-basis:24px; } .gutter::after { left:11px; } }
-  /* Menu bar: Settings | Outputs | Help open what isn't played live, over the page. */
-  .menubar { position:sticky; top:0; z-index:20; display:flex; gap:4px; align-items:center; margin:-16px -16px 16px;
-             padding:6px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
-  .appName { font-weight:600; margin-right:12px; }
-  .menuBtn { background:none; border:1px solid transparent; padding:6px 12px; }
+  /* Menu bar: File | Edit | View | Playback | Output | Help, built from MENUS (see menus()). */
+  .menubar { position:sticky; top:0; z-index:20; display:flex; gap:2px; align-items:center; margin:-16px -16px 16px;
+             padding:3px 10px; background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto; }
+  .menuBtn { background:none; border:1px solid transparent; padding:4px 10px; flex:none; }
   .menuBtn:hover, .menuBtn[aria-expanded=true] { background:#121316; border-color:var(--line); }
   .menuBtn .badge { color:var(--accent); margin-left:6px; font-size:12px; }
-  .menuPanel { position:fixed; z-index:30; top:44px; width:min(480px, calc(100vw - 32px)); max-height:calc(100vh - 60px); overflow:auto;
-               background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:0 14px 14px; box-shadow:0 8px 28px rgba(0,0,0,.6); }
-  .menuPanel section + section { border-top:1px solid var(--line); margin-top:14px; }
+  .menuDrop { position:fixed; z-index:40; min-width:250px; max-width:calc(100vw - 16px); max-height:calc(100vh - 50px); overflow:auto;
+              background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px; box-shadow:0 8px 28px rgba(0,0,0,.6); }
+  .mi { display:flex; align-items:center; gap:8px; padding:5px 10px 5px 6px; border-radius:4px; cursor:default; white-space:nowrap; }
+  .mi.active { background:var(--accent); color:#fff; }
+  .mi.off { color:var(--dim); opacity:.55; }
+  .mi.off.active { background:#2a2c31; color:var(--dim); }
+  .mi .ck { width:14px; text-align:center; flex:none; }
+  .mi .k { margin-left:auto; padding-left:24px; color:var(--dim); font-size:12px; }
+  .mi.active .k { color:#e8eeff; }
+  .msep { height:1px; background:var(--line); margin:4px 6px; }
+  @media (pointer:coarse) { .mi { padding:10px 12px 10px 8px; } }
+  /* Dialogs: what isn't played live (preferences, output, OSC, updates, about), over the page. */
+  .dlg { position:fixed; z-index:30; top:52px; left:50%; transform:translateX(-50%); width:min(500px, calc(100vw - 24px));
+         max-height:calc(100vh - 64px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px;
+         padding:0 14px 14px; box-shadow:0 8px 28px rgba(0,0,0,.6); }
+  .dlgHead { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:8px; margin:0 -14px; padding:10px 14px;
+             background:var(--panel); border-bottom:1px solid var(--line); font-weight:600; }
+  .dlgHead button { margin-left:auto; padding:2px 9px; }
+  .dlg section + section { border-top:1px solid var(--line); margin-top:14px; }
   .help { padding-left:18px; color:var(--dim); }
   body.viewer { padding:0; overflow:hidden; background:#000; }
   body.viewer > :not(#wrap) { display:none !important; }
@@ -112,12 +127,8 @@
 </style>
 </head>
 <body>
-<nav class="menubar">
-  <span class="appName">Magic Moire Studio</span>
-  <button type="button" class="menuBtn" data-menu="settings" aria-expanded="false">Settings</button>
-  <button type="button" class="menuBtn" data-menu="outputs" aria-expanded="false">Outputs<span class="badge" id="renderBadge"></span></button>
-  <button type="button" class="menuBtn" data-menu="help" aria-expanded="false">Help</button>
-</nav>
+<nav class="menubar" id="menubar" role="menubar"></nav>
+<div class="menuDrop" id="menuDrop" role="menu" hidden></div>
 <div class="info update" id="updateBanner" style="display:none;margin:0 0 16px"></div>
 <div id="boxes">
   <fieldset data-box="layerA">
@@ -191,8 +202,9 @@
   </fieldset>
 </div>
 
-<!-- Menus: what isn't played live. Each opens over the page from the menu bar. -->
-<div class="menuPanel" data-panel="settings" hidden>
+<!-- Dialogs: what isn't played live. The menus open them (dialog()); ✕ or Escape closes. -->
+<div class="dlg" data-dialog="prefs" role="dialog" aria-label="Preferences" hidden>
+  <div class="dlgHead">Preferences<button type="button" class="dlgClose" title="Close (Esc)">✕</button></div>
     <section>
       <h2>OSC control</h2>
         <label class="check"><input type="checkbox" id="oscOn"> Listen for OSC</label>
@@ -204,8 +216,14 @@
         <label class="check"><input type="checkbox" id="fbReply"> Reply to whichever device last sent OSC</label>
         <label class="check"><input type="checkbox" id="fbEcho"> Echo a change back to the controller that made it</label>
         <div class="info" id="fbInfo">Off.</div>
-        <details><summary>Recent messages</summary><div class="info oscLog" id="oscLog">None yet.</div></details>
-        <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
+    </section>
+    <section>
+      <h2>Renders folder</h2>
+        <label>Where MOVs and PNG frames are saved</label>
+        <div class="row">
+          <input type="text" id="renderDir" spellcheck="false" title="Where MOVs and PNG frames are saved. Clear it for the default folder.">
+          <button id="chooseDir">Choose…</button>
+        </div>
     </section>
     <section>
       <h2>App window</h2>
@@ -218,12 +236,17 @@
         <div class="info" id="remoteInfo">…</div>
     </section>
     <section>
-      <button id="quit" style="width:100%">Quit Magic Moire Studio</button>
+      <h2>Updates</h2>
+        <label>GitHub repo (github:owner/repo) or manifest URL</label>
+          <input type="text" id="updSource" placeholder="blank = official GitHub releases">
+          <label class="check"><input type="checkbox" id="updAuto"> Check when the app starts</label>
+          <div class="btns"><button id="updSave">Save</button></div>
     </section>
 </div>
-<div class="menuPanel" data-panel="outputs" hidden>
+<div class="dlg" data-dialog="output" role="dialog" aria-label="Output and render" hidden>
+  <div class="dlgHead">Output and render<button type="button" class="dlgClose" title="Close (Esc)">✕</button></div>
     <section>
-      <h2>Output &amp; render</h2>
+      <h2>Output</h2>
         <label>Codec</label>
         <select id="codec">
           <option value="hap">HAP / HAP Alpha (Resolume)</option>
@@ -256,11 +279,9 @@
           <div><label>Max loop (s)</label><input type="number" id="max_loop" value="120" min="1" step="1"></div>
         </div>
         <div class="info" id="loopInfo">…</div>
-        <label>Renders folder</label>
-        <div class="row">
-          <input type="text" id="renderDir" spellcheck="false" title="Where MOVs and PNG frames are saved. Clear it for the default folder.">
-          <button id="chooseDir">Choose…</button>
-        </div>
+    </section>
+    <section id="renderSection">
+      <h2>Render</h2>
         <div class="btns">
           <button class="primary" id="render">Render MOV</button>
           <button id="cancel" disabled>Cancel</button>
@@ -278,38 +299,39 @@
         <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
         <div class="info" id="spoutInfo">Off. Uses the output width and height, FPS, blend and background; follows play, pause and scrub.</div>
     </section>
+</div>
+<div class="dlg" data-dialog="osc" role="dialog" aria-label="OSC monitor" hidden>
+  <div class="dlgHead">OSC monitor<button type="button" class="dlgClose" title="Close (Esc)">✕</button></div>
     <section>
-      <h2>Viewer</h2>
-      <p class="dim" style="white-space:normal">The picture alone, filling the screen, for a projector, a second screen or a tablet.
-        Double-click it for fullscreen. It follows every change made here, over OSC or from another device.</p>
-      <a href="/view" target="_blank" rel="noopener">Open the viewer</a>
+      <h2>Recent messages</h2>
+        <div class="info oscLog" id="oscLog">None yet.</div>
+    </section>
+    <section id="oscAddrSection">
+      <h2>OSC addresses</h2>
+        <div class="info addr" id="oscAddr"></div>
     </section>
 </div>
-<div class="menuPanel" data-panel="help" hidden>
+<div class="dlg" data-dialog="updates" role="dialog" aria-label="Updates" hidden>
+  <div class="dlgHead">Updates<button type="button" class="dlgClose" title="Close (Esc)">✕</button></div>
     <section>
-      <h2>About</h2>
-      <div class="version" id="version"></div>
-      <ul class="help">
-        <li>Click a pane's title to fold it away. Drag a pane by its grip (&#8942;&#8942;) to move it, with a mouse or a finger.</li>
-        <li>Double-click a slider, or click its &#8634;, to reset it.</li>
-        <li>Render settings and the live output are under <b>Outputs</b>; OSC, network control and Quit under <b>Settings</b>.</li>
-      </ul>
-      <a href="https://github.com/scoobiekw/MagicMoireStudio#readme" target="_blank" rel="noopener">User guide (README)</a>
-    </section>
-    <section>
-      <h2>Updates</h2>
         <div class="info" id="updateInfo">…</div>
         <div class="btns">
           <button id="updCheck">Check now</button>
           <button class="primary" id="updInstall" style="display:none">Install &amp; restart</button>
           <a id="updLink" href="#" target="_blank" rel="noopener" style="display:none;align-self:center">Release page</a>
         </div>
-        <details><summary>Update source</summary>
-          <label>GitHub repo (github:owner/repo) or manifest URL</label>
-          <input type="text" id="updSource" placeholder="blank = official GitHub releases">
-          <label class="check"><input type="checkbox" id="updAuto"> Check when the app starts</label>
-          <div class="btns"><button id="updSave">Save</button></div>
-        </details>
+    </section>
+</div>
+<div class="dlg" data-dialog="about" role="dialog" aria-label="About Magic Moire Studio" hidden>
+  <div class="dlgHead">About Magic Moire Studio<button type="button" class="dlgClose" title="Close (Esc)">✕</button></div>
+    <section>
+      <div class="version" id="version"></div>
+      <ul class="help">
+        <li>Click a pane's title to fold it away. Drag a pane by its grip (&#8942;&#8942;) to move it, with a mouse or a finger. <b>View</b> opens a folded pane again.</li>
+        <li>Double-click a slider, or click its &#8634;, to reset it.</li>
+        <li><b>Space</b> plays and pauses. Each menu shows its other shortcuts.</li>
+      </ul>
+      <a href="https://github.com/scoobiekw/MagicMoireStudio#readme" target="_blank" rel="noopener">User guide (README)</a>
     </section>
 </div>
 
@@ -799,11 +821,11 @@ $("chooseDir").onclick = async () => {
   } finally { $("chooseDir").disabled = false; }
 };
 $("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
-$("quit").onclick = async () => {
+async function quitApp() {
   if (!confirm("Quit Magic Moire Studio? Any render in progress and the live output will stop.")) return;
   await fetch("/api/quit", { method: "POST" }).catch(() => {});
   document.body.innerHTML = '<p style="padding:40px;font-size:16px">Magic Moire Studio has quit. You can close this page.</p>';
-};
+}
 
 const renderLabel = () => { $("render").textContent = $("codec").value === "png" ? "Render PNG frames" : "Render MOV"; };
 $("codec").addEventListener("change", renderLabel);
@@ -832,7 +854,7 @@ async function poll() {
   if (msg !== lastJobMsg) { setStatus(msg, j.state === "error"); lastJobMsg = msg; }  // don't wipe other messages
   const busy = j.state === "preparing" || j.state === "rendering";
   $("render").disabled = busy; $("cancel").disabled = !busy;
-  $("renderBadge").textContent = busy ? `${Math.round(j.progress * 100)}%` : "";   // shows with Outputs closed
+  $("renderBadge").textContent = busy ? `${Math.round(j.progress * 100)}%` : "";   // shows with the menus closed
   busyWas = busy;
   setTimeout(poll, busy ? 400 : 2000);   // keep watching: OSC can start renders too
 }
@@ -886,7 +908,7 @@ $("oscPort").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, os
 // There the computer's own settings, folders, updates and Quit are greyed out: the server refuses
 // them from another device (LOCAL_ONLY in moire_studio.py).
 const LOCAL_ONLY_IDS = ["browserOn", "remoteOn", "oscOn", "oscPort", "fbOn", "fbHost", "fbPort", "fbReply", "fbEcho",
-  "renderDir", "chooseDir", "openFolder", "updCheck", "updInstall", "updSource", "updAuto", "updSave", "quit"];
+  "renderDir", "chooseDir", "openFolder", "updCheck", "updInstall", "updSource", "updAuto", "updSave"];
 function showRemote() {
   const on = CFG.settings.remote_control, urls = CFG.remote_urls;
   $("remoteOn").checked = on;
@@ -1130,26 +1152,274 @@ function panes() {
 }
 
 // ---------------------------------------------------------------- menus
-// Settings | Outputs | Help: a click opens the menu's panel under its button, over the page; a
-// second click, Escape, or a click or touch elsewhere closes it.
+// File | Edit | View | Playback | Output | Help. MENUS lists every command once: its label, its
+// shortcut, what it does, and when it's ticked (on) or greyed out (ok). The menus, the keyboard
+// shortcuts and the greying all come from it. Commands that change the computer itself (Quit,
+// folders, updates) are greyed on another device, where the server refuses them (LOCAL_ONLY).
+// Menus are drawn in the page, so they're the same in the app window, a browser and on a phone.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const keyLabel = k => MAC ? k.replace("Mod+", "⌘").replace("Shift+", "⇧") : k.replace("Mod+", "Ctrl+");
+const GUIDE = "https://github.com/scoobiekw/MagicMoireStudio#readme";
+const RELEASES = "https://github.com/scoobiekw/MagicMoireStudio/releases";
+
+// A new tab in the browser; from the app window, the system browser (app_window.py).
+function openTab(url) { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.click(); }
+function toggle(id) { $(id).checked = !$(id).checked; $(id).dispatchEvent(new Event("change")); }
+function choose(id, v) { $(id).value = v; $(id).dispatchEvent(new Event("change")); }
+const optionsOf = id => [...$(id).options].filter(o => o.value);
+
+function dialog(name, at) {
+  closeMenu();
+  document.querySelectorAll("[data-dialog]").forEach(d => { d.hidden = d.dataset.dialog !== name; });
+  const d = document.querySelector(`[data-dialog="${name}"]`);
+  d.scrollTop = 0;
+  if (at) $(at).scrollIntoView({ block: "start" });
+  d.querySelector(".dlgClose").focus();
+}
+const openDialog = () => document.querySelector("[data-dialog]:not([hidden])");
+document.querySelectorAll(".dlgClose").forEach(b => b.onclick = () => { b.closest("[data-dialog]").hidden = true; });
+
+// Layers: a whole layer at once, through each control (so the page, server and OSC agree).
+const LOOK_KEYS = ["kind", ...LAYER_KEYS.filter(k => k !== "kind")];   // the pattern first: it sets the count
+function setLayer(i, from) { for (const k of LOOK_KEYS) if (layers[i][k] !== from[k]) layers[i].ui.set(k, from[k]); }
+function copyLayer(a, b) { setLayer(b, { ...layers[a] }); }
+function swapLayers() { const a = { ...layers[0] }, b = { ...layers[1] }; setLayer(0, b); setLayer(1, a); }
+function resetLayer(i) { setLayer(i, CFG.defaults[i]); }
+function newLook() {
+  if (!confirm("Start a new look from the default layers? Save this one first (File → Save look…) to keep it.")) return;
+  resetLayer(0); resetLayer(1); layers[1].ui.setOn(true);
+  choose("mode", CFG.look_defaults.mode);
+  background.set(CFG.look_defaults.background); pushState();
+}
+async function savePreset(kind) {
+  const list = $(kind + "List"), n = (prompt(`Name for this ${kind}:`, list.value || "") || "").trim();
+  if (!n) return;
+  if ([...list.options].some(o => o.value === n) && !confirm(`Replace the preset "${n}"?`)) return;
+  showPresets(await presetCall("/api/presets/save", { kind, name: n }));
+  list.value = n; $(kind + "Name").value = n; presetMsg(`Saved ${kind} preset "${n}".`);
+}
+async function deletePreset(kind, n) {
+  if (!confirm(`Delete the preset "${n}"?`)) return;
+  showPresets(await presetCall("/api/presets/delete", { kind, name: n })); presetMsg("Deleted.");
+}
+const presetItems = (kind, run) => () => {
+  const names = optionsOf(kind + "List").map(o => o.value);
+  return names.length ? names.map(n => ({ label: n, run: () => run(n) })) : [{ label: `No ${kind}s saved yet`, ok: () => false }];
+};
+
+// Panes: View ticks the open ones; choosing one opens or folds it.
+const pill = name => document.querySelector(`fieldset[data-box="${name}"] legend .fold`);
+function showPane(name) {
+  const p = pill(name);
+  p.click();
+  if (p.getAttribute("aria-expanded") === "true") p.scrollIntoView({ block: "nearest" });
+}
+function resetLayout() {
+  try { Object.keys(localStorage).filter(k => k.startsWith("mmsLayout") || k.startsWith("mmsFold-")).forEach(k => localStorage.removeItem(k)); }
+  catch (e) { /* private mode */ }
+  location.reload();
+}
+function fullScreen() {
+  if (window.pywebview?.api?.fullscreen) return window.pywebview.api.fullscreen();   // the app window itself
+  const d = document;
+  if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else { const e = d.documentElement; (e.requestFullscreen || e.webkitRequestFullscreen).call(e); }
+}
+function goToStart() { clock(); t = 0; pushState(true); }
+
+const PANES = [["layerA", "Layer A"], ["preview", "Preview"], ["blend", "Blend"], ["presets", "Presets"], ["layerB", "Layer B"]];
+const MENUS = [
+  ["File", [
+    { label: "New look", run: newLook },
+    { label: "Recall look", sub: presetItems("look", n => recall("look", n, "both")) },
+    { label: "Save look…", key: "Mod+S", run: () => savePreset("look") },
+    { label: "Delete look", sub: presetItems("look", n => deletePreset("look", n)) },
+    "-",
+    { label: "Import presets…", run: () => $("importFile").click() },
+    { label: "Export presets…", run: () => { const a = document.createElement("a"); a.href = "/api/presets/export"; a.download = ""; a.click(); } },
+    "-",
+    { label: () => $("codec").value === "png" ? "Render PNG frames…" : "Render MOV…", key: "Mod+R", run: () => dialog("output", "renderSection") },
+    { label: "Save PNG frame", key: "Mod+Shift+S", run: () => $("savePng").click(), ok: () => !$("savePng").disabled },
+    { label: "Cancel render", run: () => $("cancel").click(), ok: () => !$("cancel").disabled },
+    { label: "Open renders folder", run: () => $("openFolder").click(), local: true },
+    "-",
+    { label: "Quit", key: "Mod+Q", run: quitApp, local: true },
+  ]],
+  ["Edit", [
+    { label: "Copy layer A to B", run: () => copyLayer(0, 1) },
+    { label: "Copy layer B to A", run: () => copyLayer(1, 0) },
+    { label: "Swap layers", run: swapLayers },
+    "-",
+    { label: "Reset layer A", run: () => resetLayer(0) },
+    { label: "Reset layer B", run: () => resetLayer(1) },
+    "-",
+    { label: "Preferences…", key: "Mod+,", run: () => dialog("prefs") },
+  ]],
+  ["View", [
+    ...PANES.map(([name, label]) => ({ label, on: () => pill(name).getAttribute("aria-expanded") === "true", run: () => showPane(name) })),
+    { label: "Reset layout", run: resetLayout },
+    "-",
+    { label: "Open viewer", run: () => openTab("/view") },
+    { label: "Open in browser", run: () => openTab("/") },
+    { label: "OSC monitor", run: () => dialog("osc") },
+    "-",
+    { label: "Full screen", key: "F11", run: fullScreen },
+  ]],
+  ["Playback", [
+    { label: () => playing ? "Pause" : "Play", key: "Space", run: () => $("play").click() },
+    { label: "Go to start", key: "Home", run: goToStart },
+    "-",
+    { label: "Seamless loop", on: () => $("duration_mode").value === "loop", run: () => choose("duration_mode", "loop") },
+    { label: "Fixed length…", on: () => $("duration_mode").value === "fixed", run: () => { choose("duration_mode", "fixed"); dialog("output", "duration"); } },
+  ]],
+  ["Output", [
+    { label: "Size", sub: () => optionsOf("sizePick").map(o => ({ label: o.text, on: () => `${outW()}x${outH()}` === o.value, run: () => choose("sizePick", o.value) })) },
+    { label: "Swap width and height", run: () => $("sizeSwap").click() },
+    { label: "Frame rate", sub: () => optionsOf("fps").map(o => ({ label: `${o.value} fps`, on: () => $("fps").value === o.value, run: () => choose("fps", o.value) })) },
+    { label: "Codec", sub: () => optionsOf("codec").map(o => ({ label: o.text, on: () => $("codec").value === o.value, run: () => choose("codec", o.value) })) },
+    "-",
+    { label: () => `Send to ${CFG.backend}`, key: "Mod+L", on: () => $("spoutOn").checked, run: () => toggle("spoutOn") },
+    { label: "Flip vertically", on: () => $("spoutFlip").checked, run: () => toggle("spoutFlip") },
+    "-",
+    { label: "Recall output", sub: presetItems("output", n => recall("output", n)) },
+    { label: "Save output…", run: () => savePreset("output") },
+    "-",
+    { label: "Output settings…", run: () => dialog("output") },
+  ]],
+  ["Help", [
+    { label: "User guide", key: "F1", run: () => openTab(GUIDE) },
+    { label: "OSC addresses", run: () => dialog("osc", "oscAddrSection") },
+    "-",
+    { label: "Check for updates…", run: () => { dialog("updates"); $("updCheck").click(); }, local: true },
+    { label: "Release notes", run: () => openTab(RELEASES) },
+    { label: "About Magic Moire Studio", run: () => dialog("about") },
+  ]],
+];
+const text = v => typeof v === "function" ? v() : v;
+const usable = c => !(c.local && CFG && !CFG.local) && (!c.ok || c.ok());
+
+// The open menu: which one (index into MENUS), its items, the highlighted one, and a submenu.
+let menu = null;
+function closeMenu() {
+  if (!menu) return;
+  $("menuDrop").hidden = true; menu.sub?.el.remove();
+  document.querySelectorAll(".menuBtn").forEach(b => b.setAttribute("aria-expanded", "false"));
+  menu = null;
+}
+function drawItems(box, items, level) {
+  box.textContent = "";
+  items.forEach((c, i) => {
+    if (c === "-") return box.appendChild(Object.assign(document.createElement("div"), { className: "msep" }));
+    const d = document.createElement("div");
+    d.className = "mi" + (usable(c) ? "" : " off");
+    d.setAttribute("role", "menuitem");
+    d.innerHTML = `<span class="ck">${c.on?.() ? "✓" : ""}</span><span>${esc(text(c.label))}</span>`
+      + (c.sub ? '<span class="k">▸</span>' : c.key ? `<span class="k">${keyLabel(c.key)}</span>` : "");
+    d.addEventListener("pointerenter", e => { if (e.pointerType !== "touch") highlight(level, i, true); });
+    d.addEventListener("click", () => pick(level, i));
+    box.appendChild(d);
+  });
+}
+function openMenu(m, keyboard) {
+  closeMenu();
+  const btn = document.querySelectorAll(".menuBtn")[m], box = $("menuDrop");
+  menu = { m, items: MENUS[m][1], at: -1, sub: null };
+  btn.setAttribute("aria-expanded", "true");
+  drawItems(box, menu.items, 0);
+  box.hidden = false;
+  const r = btn.getBoundingClientRect();
+  box.style.top = `${$("menubar").getBoundingClientRect().bottom + 2}px`;
+  box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8))}px`;
+  if (keyboard) step(0, 1);
+}
+function openSub(i, keyboard) {
+  const c = menu.items[i];
+  menu.sub?.el.remove(); menu.sub = null;
+  if (!c?.sub || !usable(c)) return;
+  const el = Object.assign(document.createElement("div"), { className: "menuDrop" });
+  document.body.appendChild(el);
+  menu.sub = { el, items: c.sub(), at: -1, of: i };
+  drawItems(el, menu.sub.items, 1);
+  const r = $("menuDrop").children[i].getBoundingClientRect();
+  const left = r.right + el.offsetWidth + 4 < window.innerWidth ? r.right + 2 : Math.max(8, r.left - el.offsetWidth - 2);
+  el.style.left = `${left}px`;
+  el.style.top = `${Math.max(8, Math.min(r.top - 5, window.innerHeight - el.offsetHeight - 8))}px`;
+  if (keyboard) step(1, 1);
+}
+function highlight(level, i, hover) {
+  const list = level ? menu.sub : menu;
+  list.at = i;
+  [...(level ? menu.sub.el : $("menuDrop")).children].forEach((d, j) => d.classList.toggle("active", j === i));
+  if (!level && hover && menu.sub?.of !== i) openSub(i);
+}
+function leaveSub() {   // back from the submenu to its item, leaving it open
+  menu.sub.at = -1;
+  [...menu.sub.el.children].forEach(d => d.classList.remove("active"));
+}
+function step(level, dir) {   // the next item up or down that isn't a separator
+  const list = level ? menu.sub : menu, n = list.items.length;
+  let i = list.at;
+  for (let k = 0; k < n; k++) { i = (i + dir + n) % n; if (list.items[i] !== "-") break; }
+  highlight(level, i);
+}
+function pick(level, i) {
+  const c = (level ? menu.sub : menu).items[i];
+  if (!c || c === "-" || !usable(c)) return;
+  if (c.sub) return openSub(i, false);
+  closeMenu();
+  c.run();
+}
+
 function menus() {
-  const btns = [...document.querySelectorAll(".menuBtn")];
-  let open = null;
-  const show = name => {
-    open = name;
-    for (const b of btns) {
-      const on = b.dataset.menu === open, panel = document.querySelector(`[data-panel="${b.dataset.menu}"]`);
-      b.setAttribute("aria-expanded", on);
-      panel.hidden = !on;
-      if (!on) continue;
-      const r = b.getBoundingClientRect();
-      panel.style.top = `${b.closest(".menubar").getBoundingClientRect().bottom + 4}px`;
-      panel.style.left = `${Math.max(16, Math.min(r.left, window.innerWidth - panel.offsetWidth - 16))}px`;
+  const bar = $("menubar");
+  MENUS.forEach(([name], m) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "menuBtn"; b.textContent = name;
+    b.setAttribute("aria-haspopup", "true"); b.setAttribute("aria-expanded", "false");
+    if (name === "File") b.insertAdjacentHTML("beforeend", '<span class="badge" id="renderBadge"></span>');
+    b.addEventListener("click", () => (menu?.m === m ? closeMenu() : openMenu(m)));
+    b.addEventListener("pointerenter", () => { if (menu && menu.m !== m) openMenu(m); });   // slide along the bar
+    bar.appendChild(b);
+  });
+  document.addEventListener("pointerdown", e => { if (menu && !e.target.closest(".menuDrop, .menuBtn")) closeMenu(); });
+  window.addEventListener("resize", closeMenu);
+  window.addEventListener("blur", closeMenu);
+
+  document.addEventListener("keydown", e => {
+    if (VIEWER || e.isComposing) return;
+    if (menu) {   // the open menu takes the arrows, Enter and Escape
+      const level = menu.sub && menu.sub.at >= 0 ? 1 : 0, list = level ? menu.sub : menu;
+      const go = {
+        ArrowDown: () => step(level, 1), ArrowUp: () => step(level, -1),
+        ArrowRight: () => (!level && menu.items[menu.at]?.sub ? openSub(menu.at, true) : openMenu((menu.m + 1) % MENUS.length, true)),
+        ArrowLeft: () => (level ? leaveSub() : openMenu((menu.m + MENUS.length - 1) % MENUS.length, true)),
+        Enter: () => list.at >= 0 && pick(level, list.at), " ": () => list.at >= 0 && pick(level, list.at),
+        Escape: closeMenu, Tab: closeMenu,
+      }[e.key];
+      if (go) { e.preventDefault(); go(); }
+      return;
     }
-  };
-  btns.forEach(b => b.addEventListener("click", () => show(open === b.dataset.menu ? null : b.dataset.menu)));
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && open) show(null); });
-  document.addEventListener("pointerdown", e => { if (open && !e.target.closest(".menuPanel, .menuBtn")) show(null); });
+    const mod = MAC ? e.metaKey : e.ctrlKey;
+    if (e.altKey && !mod && !e.shiftKey && /^[a-z]$/i.test(e.key)) {   // Alt+F opens File, and so on
+      const m = MENUS.findIndex(([name]) => name[0].toLowerCase() === e.key.toLowerCase());
+      if (m >= 0) { e.preventDefault(); openMenu(m, true); }
+      return;
+    }
+    if (e.key === "F10" && !mod) { e.preventDefault(); openMenu(0, true); return; }
+    if (e.key === "Escape" && openDialog()) { openDialog().hidden = true; return; }
+    const name = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    const combo = (mod ? "Mod+" : "") + (e.shiftKey ? "Shift+" : "") + name;
+    // Without Ctrl/⌘, keys belong to whatever is being typed in or adjusted (Home on a slider),
+    // and Space to a dialog's buttons. Space on a slider still plays: a slider keeps the focus.
+    const tag = e.target.closest?.("input, select, textarea, .dlg button");
+    if (!mod && tag && !(e.key === " " && tag.type === "range")) return;
+    for (const [, items] of MENUS) for (const c of items) {
+      if (c === "-" || c.key !== combo || e.altKey) continue;
+      e.preventDefault();
+      if (usable(c)) c.run();
+      return;
+    }
+  });
 }
 menus();
 
