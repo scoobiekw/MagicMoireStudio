@@ -53,7 +53,10 @@ def app(tmp_path):
 
 
 def look(state):
-    return {"layers": state["layers"], "mode": state["mode"], "background": state["background"]}
+    """A state's look. A layer's phase (its turn folded in when a spin changed) is the live
+    clock's, not part of the look."""
+    layers = [{k: v for k, v in L.items() if k != "phase"} for L in state["layers"]]
+    return {"layers": layers, "mode": state["mode"], "background": state["background"]}
 
 
 def test_recall_both_puts_the_saved_look_back(app):
@@ -136,6 +139,18 @@ def test_png_frame_is_saved_at_the_chosen_width_and_height(app):
     saved = app("/api/png", {"t": 0})
 
     assert png_size(saved["path"]) == (1920, 1080)
+
+
+def test_renders_go_to_the_folder_chosen_in_settings(app):
+    chosen = app.dir / "my renders"
+    assert app("/api/settings", {"render_dir": str(chosen)})["settings"]["render_dir"] == str(chosen)
+    assert app("/api/config")["render_dir"] == str(chosen)
+
+    saved = app("/api/png", {"t": 0})
+    assert os.path.dirname(saved["path"]) == str(chosen)
+
+    app("/api/settings", {"render_dir": ""})                 # blank: back to the default folder
+    assert os.path.dirname(app("/api/png", {"t": 0})["path"]) == str(app.dir / "renders")
 
 
 def test_wide_frame_is_the_middle_band_of_the_square_frame_not_a_stretch(app):

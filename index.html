@@ -120,6 +120,11 @@
       <div><label>Max loop (s)</label><input type="number" id="max_loop" value="120" min="1" step="1"></div>
     </div>
     <div class="info" id="loopInfo">…</div>
+    <label>Renders folder</label>
+    <div class="row">
+      <input type="text" id="renderDir" spellcheck="false" title="Where MOVs and PNG frames are saved. Clear it for the default folder.">
+      <button id="chooseDir">Choose…</button>
+    </div>
     <div class="btns">
       <button class="primary" id="render">Render MOV</button>
       <button id="cancel" disabled>Cancel</button>
@@ -210,9 +215,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CLIENT = "web-" + Math.random().toString(36).slice(2, 10);
 const PREVIEW = 720;
 const LAYER_KEYS = ["kind", "color", "period", "duty", "count", "spin", "angle", "x", "y"];
-const PATTERN_KEYS = ["period", "duty", "count", "x", "y", "kind"];   // changes that need a new pattern image
 let CFG, PATTERNS = {}, layers = [];
 let loopT = null, playing = true, t = 0, last = performance.now();
+// The running clock, read when used (not only when a frame is drawn: frames stop while the
+// page is hidden), so a spin change folds with the true time.
+function clock() { const n = performance.now(); if (playing) t += (n - last) / 1000; last = n; return t; }
 let applying = false;   // true while applying a change from the server (don't echo it back)
 
 function el(html) { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstChild; }
@@ -257,6 +264,7 @@ function buildLayer(L, idx, host) {
   const showCount = () => { countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none"; };
 
   const set = (k, v) => {
+    if (!applying && k === "spin") L.phase = foldSpin(L, v);
     if (k === "kind") {
       if (!PATTERNS[v]) return;
       L.kind = v;
@@ -269,7 +277,6 @@ function buildLayer(L, idx, host) {
       syncInputs(k);
       markChanged(k);
     }
-    if (PATTERN_KEYS.includes(k)) schedulePattern(L);
     scheduleLoop();
     pushState();
   };
@@ -307,7 +314,7 @@ function outH() { return Math.max(64, parseInt($("height").value) || 2160); }
 function previewScale() { return PREVIEW / Math.max(outW(), outH()); }
 function previewDims() { const s = previewScale(); return [Math.max(1, Math.round(outW() * s)), Math.max(1, Math.round(outH() * s))]; }
 
-// Width or height changed: reshape the preview, re-range the offset sliders, reload patterns.
+// Width or height changed: reshape the preview, re-range the offset sliders.
 let canvasKey = "";
 function canvasChanged() {
   const key = `${outW()}x${outH()}`;
@@ -318,7 +325,6 @@ function canvasChanged() {
   v.style.width = `${pw / PREVIEW * 100}%`; v.style.height = `${ph / PREVIEW * 100}%`;
   const half = { x: outW() / 2, y: outH() / 2 };
   document.querySelectorAll('input[data-k="x"], input[data-k="y"]').forEach(i => { i.min = -half[i.dataset.k]; i.max = half[i.dataset.k]; });
-  layers.forEach(loadPattern);
   sizeNote();
 }
 // Say when a render or the live output will be rounded down (HAP 4, ProRes 2, live 4).
@@ -333,18 +339,6 @@ function sizeNote() {
   $("sizeNote").textContent = notes.join(" ");
 }
 
-// Pattern images come from the server at preview scale (same code as the final render).
-const timers = new Map();
-function schedulePattern(L) { clearTimeout(timers.get(L)); timers.set(L, setTimeout(() => loadPattern(L), 120)); }
-function loadPattern(L) {
-  const s = previewScale(), [pw, ph] = previewDims();
-  const ox = Math.abs(L.x * s), oy = Math.abs(L.y * s);
-  const big = Math.ceil(Math.hypot(pw / 2 + ox, ph / 2 + oy) * 2) + 4;
-  const q = new URLSearchParams({ kind: L.kind, size: big, period: L.period * s, duty: L.duty, count: L.count, ref: PREVIEW });
-  const img = new Image(), seq = (L.loadSeq = (L.loadSeq || 0) + 1);
-  img.onload = () => { if (seq === L.loadSeq) { L.img = img; L.big = big; } };   // ignore slower, older requests
-  img.src = "/api/pattern.png?" + q;
-}
 
 let loopTimer;
 function scheduleLoop() { clearTimeout(loopTimer); loopTimer = setTimeout(updateLoop, 150); }
@@ -371,7 +365,7 @@ const GLOBALS = ["mode", "background", "codec", "duration_mode", "width", "heigh
 function collectState(sync) {
   const s = { layers: payloadLayers(), enabled: $("spoutOn").checked, name: $("spoutName").value, flip: $("spoutFlip").checked };
   for (const id of GLOBALS) s[id] = ["mode", "background", "codec", "duration_mode"].includes(id) ? $(id).value : parseFloat($(id).value);
-  if (sync) { s.t = t; s.playing = playing; }
+  if (sync) { s.t = clock(); s.playing = playing; }
   return s;
 }
 let pushTimer;
@@ -394,6 +388,7 @@ function applyRemote(s, adoptTime) {
       if (i > 0 && (rl.on !== false) !== (L.on !== false)) L.ui.setOn(rl.on !== false);
       for (const k of LAYER_KEYS) if (k !== "kind" && rl[k] !== L[k]) L.ui.set(k, rl[k]);
     });
+    adoptPhases(s);
     for (const id of GLOBALS) {
       const v = String(s[id]);
       if (id === "fps" && ![...$("fps").options].some(o => o.value === v)) $("fps").add(new Option(v, v));
@@ -405,11 +400,16 @@ function applyRemote(s, adoptTime) {
     $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
     sizeNote();
     if (s.enabled) pollLive();
-    playing = s.playing; $("play").textContent = playing ? "Pause" : "Play";
+    clock(); playing = s.playing; $("play").textContent = playing ? "Pause" : "Play";
     if (adoptTime) t = s.t;
     scheduleLoop();
   } finally { applying = false; }
 }
+
+// Spin changes never jump: a layer turns by angle + phase + spin * t (t the running clock,
+// unwrapped), so a new spin takes back (new - old) * t in phase (as StateStore._fold does).
+function adoptPhases(s) { s.layers.forEach((rl, i) => { if (layers[i]) layers[i].phase = rl.phase || 0; }); }
+function foldSpin(L, spin) { return ((((L.phase || 0) + (L.spin - spin) * clock() + 180) % 360) + 360) % 360 - 180; }
 
 async function listen() {
   let v = -1, timeV = -1;
@@ -419,6 +419,9 @@ async function listen() {
       if (j.v !== v || v === -1) {
         const fromOther = j.source !== CLIENT;
         if (fromOther || v === -1) applyRemote(j.state, (fromOther && j.time_v > timeV) || v === -1);
+        // Our own change: the server folded the spin a moment after we did (pushes wait 40 ms);
+        // take its phase, as the live output does, unless a newer spin is still on its way.
+        else if (j.state.layers.every((rl, i) => !layers[i] || rl.spin === layers[i].spin)) adoptPhases(j.state);
         v = j.v; timeV = j.time_v;
       }
     } catch (e) { await sleep(1500); }
@@ -449,51 +452,40 @@ void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Positio
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   gl.useProgram(p);
-  for (const n of ["texA", "texB", "bigA", "bigB", "offA", "offB", "angA", "angB", "R", "mode", "hasB", "colA", "colB", "bgOn", "bgCol"])
-    U[n] = gl.getUniformLocation(p, n);
-  gl.uniform1i(U.texA, 0); gl.uniform1i(U.texB, 1);
+  for (const sfx of "AB")
+    for (const n of ["kind", "period", "duty", "count", "off", "ang", "col"]) U[n + sfx] = gl.getUniformLocation(p, n + sfx);
+  for (const n of ["ref", "R", "mode", "hasB", "bgOn", "bgCol"]) U[n] = gl.getUniformLocation(p, n);
   gl.bindVertexArray(gl.createVertexArray());
   prog = p;
 }
-function bindLayer(L, unit) {
-  gl.activeTexture(gl.TEXTURE0 + unit);
-  if (!L.tex) L.tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, L.tex);
-  if (L.texImg !== L.img) {     // new pattern image: upload it
-    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, L.img);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    L.texImg = L.img;
-  }
-}
 function draw() {
-  const now = performance.now();
-  if (playing) t += (now - last) / 1000;
-  last = now;
+  requestAnimationFrame(draw);   // first, so one bad frame can't freeze the preview (#5)
+  clock();                       // runs on, unwrapped; wrapped only for the scrub bar
   const span = loopT || parseFloat($("duration").value) || 10;
-  if (playing) { t %= span; $("scrub").value = t / span; }
+  if (playing) $("scrub").value = (t % span) / span;
   $("clock").textContent = `${(t % span).toFixed(2)} / ${span.toFixed(2)} s`;
   if (prog) {
     const [pw, ph] = previewDims();
     gl.viewport(0, 0, pw, ph);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const [A, B] = layers;
-    if (A && A.img) {
-      const s = previewScale();
-      const hasB = B && B.img && B.on !== false;
-      const setLayer = (L, unit, sfx) => {
-        bindLayer(L, unit);
-        gl.uniform1f(U["big" + sfx], L.big);
+    if (A) {
+      // The patterns are drawn on the GPU (resolume/MoireField.glsl, as the live output and the
+      // Resolume plugins do), so every change shows on the next frame.
+      const s = previewScale(), kinds = Object.keys(PATTERNS);
+      const hasB = B && B.on !== false;
+      const setLayer = (L, sfx) => {
+        gl.uniform1i(U["kind" + sfx], Math.max(0, kinds.indexOf(L.kind)));
+        gl.uniform1f(U["period" + sfx], L.period * s);
+        gl.uniform1f(U["duty" + sfx], L.duty);
+        gl.uniform1f(U["count" + sfx], L.count);
         gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
-        gl.uniform1f(U["ang" + sfx], (L.angle + L.spin * t) * Math.PI / 180);
+        gl.uniform1f(U["ang" + sfx], ((L.angle + (L.phase || 0) + L.spin * t) % 360) * Math.PI / 180);
         gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));
       };
-      setLayer(A, 0, "A");
-      if (hasB) setLayer(B, 1, "B"); else { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex); }
+      setLayer(A, "A");
+      setLayer(B || A, "B");
+      gl.uniform1f(U.ref, PREVIEW);
       gl.uniform2f(U.R, pw, ph);
       gl.uniform1i(U.mode, Math.max(0, CFG.choices.mode.indexOf($("mode").value)));
       gl.uniform1i(U.hasB, hasB ? 1 : 0);
@@ -503,11 +495,10 @@ function draw() {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
-  requestAnimationFrame(draw);
 }
 
 // ---------------------------------------------------------------- controls
-$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; pushState(true); };
+$("play").onclick = () => { clock(); playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; pushState(true); };
 $("scrub").oninput = e => { playing = false; $("play").textContent = "Play"; t = e.target.value * (loopT || parseFloat($("duration").value) || 10); pushState(true); };
 $("background").addEventListener("change", e => { $("view").className = e.target.value; });
 $("width").addEventListener("change", canvasChanged);
@@ -582,6 +573,21 @@ $("importFile").onchange = async e => {
 };
 
 $("openFolder").onclick = () => fetch("/api/open_folder", { method: "POST" });
+// Renders folder (#6): typed, or picked with the system's folder dialog; blank = the default.
+async function setRenderDir(path) {
+  const j = await fetch("/api/settings", { method: "POST", body: JSON.stringify({ render_dir: path }) }).then(r => r.json());
+  CFG.settings = j.settings;
+  $("renderDir").value = j.render_dir;
+}
+$("renderDir").onchange = e => setRenderDir(e.target.value.trim());
+$("chooseDir").onclick = async () => {
+  $("chooseDir").disabled = true;
+  try {
+    const j = await fetch("/api/choose_folder", { method: "POST" }).then(r => r.json());
+    if (j.error) setStatus(j.error, true);
+    else if (j.path) await setRenderDir(j.path);
+  } finally { $("chooseDir").disabled = false; }
+};
 $("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
 $("quit").onclick = async () => {
   if (!confirm("Quit Magic Moire Studio? Any render in progress and the live output will stop.")) return;
@@ -712,13 +718,13 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   $("fbPort").value = CFG.settings.osc_feedback_port; $("fbReply").checked = CFG.settings.osc_feedback_reply;
   $("fbEcho").checked = CFG.settings.osc_feedback_echo;
   $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
+  $("renderDir").value = CFG.render_dir;
   for (const m of CFG.choices.mode) $("mode").add(new Option(CFG.mode_labels[m] || m, m));
-  layers = CFG.defaults.map(d => ({ ...d, img: null }));
+  layers = CFG.defaults.map(d => ({ ...d }));
   buildLayer(layers[0], 0, $("layerA"));
   buildLayer(layers[1], 1, $("layerB"));
   listen();               // first answer applies the app's current state
   await sleep(150);
-  layers.forEach(loadPattern);
   updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive(); loadPresets();
   try { await initGL(); } catch (e) { setStatus("Preview shader error: " + e.message, true); }
   requestAnimationFrame(draw);

@@ -4,16 +4,14 @@ Windows: Spout  (SpoutGL)       - GPU texture shared directly.
 macOS:   Syphon (syphon-python) - frame read back from the GPU and published
                                   through a Syphon Metal server.
 
-The two pattern layers are uploaded once as textures (the same anti-aliased
-images the MOV renderer uses); each frame the GPU rotates/offsets and blends
-them.
+The GPU draws the two pattern layers procedurally every frame (blend.py, with
+resolume/MoireField.glsl: the same patterns as the MOV renderer and the Resolume
+plugins), so any change shows on the next frame.
 """
 import math
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-
 import numpy as np
 
 IS_MAC = sys.platform == "darwin"
@@ -37,8 +35,9 @@ class _SpoutBackend:
         self.name = name
 
     def publish(self, fbo, fbo_tex, width, height, flip):
-        # GL textures are stored bottom-up, which is what Spout receivers expect.
-        self.sender.sendTexture(fbo_tex.glo, GL_TEXTURE_2D, width, height, bool(flip), 0)
+        # GL textures are stored bottom-up and Spout's shared textures top-down, so Spout
+        # inverts by default (as its own senders do); "flip" turns that off (#4).
+        self.sender.sendTexture(fbo_tex.glo, GL_TEXTURE_2D, width, height, not flip, 0)
         self.sender.setFrameSync(self.name)
 
     def close(self):
@@ -71,6 +70,11 @@ class _SyphonBackend:
 
     def close(self):
         self.server.stop()
+
+
+def layer_angle(L, t):
+    """A layer's turn in degrees at time t (phase: turns folded in when the spin changed)."""
+    return float(L.get("angle", 0)) + float(L.get("phase", 0)) + float(L["spin"]) * t
 
 
 def _make_backend(name):
@@ -113,10 +117,9 @@ class LiveOutput:
 
     backend = BACKEND_NAME
 
-    def __init__(self, layer_canvas, loop_seconds, canvas_size):
-        self._layer_canvas = layer_canvas      # (layer, width, height) -> (PIL L image, big, ox, oy)
+    def __init__(self, kinds, canvas_size):
+        self._kinds = list(kinds)              # pattern names, in moire_studio.PATTERNS order
         self._canvas_size = canvas_size        # state -> (width, height), rounded for the GPU
-        self._loop_seconds = loop_seconds
         self._lock = threading.Lock()
         self._params = None
         self._thread = None
@@ -157,19 +160,11 @@ class LiveOutput:
 
     # ----------------------------------------------------------------- thread
     def _run(self):
-        import moderngl
-
         cleanup = sender = None
         try:
             ctx, cleanup = _make_context()
             prog = ctx.program(vertex_shader=VERT, fragment_shader=FRAG)
             vao = ctx.vertex_array(prog, [])
-            prog["texA"].value = 0
-            prog["texB"].value = 1
-
-            pool = ThreadPoolExecutor(max_workers=2)
-            tex = [None, None]        # (key, moderngl texture, big)
-            pending = [None, None]    # (key, future)
             fbo = fbo_tex = None
             fbo_size = None
             sender_name = None
@@ -198,52 +193,21 @@ class LiveOutput:
                     fbo = ctx.framebuffer(color_attachments=[fbo_tex])
                     fbo_size = size
 
-                # (Re)build pattern textures off-thread; keep showing the old one meanwhile.
-                for i, L in enumerate(P["layers"][:2]):
-                    if i == 1 and not L.get("on", True):
-                        continue
-                    key = (L["kind"], float(L["period"]), float(L["duty"]), int(L.get("count", 1)),
-                           int(round(L.get("x", 0))), int(round(L.get("y", 0))), size)
-                    if tex[i] and tex[i][0] == key:
-                        continue
-                    if pending[i] is None or pending[i][0] != key:
-                        pending[i] = (key, pool.submit(self._layer_canvas, dict(L), width, height))
-                    if pending[i][1].done():
-                        img, big, _, _ = pending[i][1].result()
-                        t = ctx.texture((big, big), 1, img.tobytes(), alignment=1)
-                        t.filter = (moderngl.LINEAR, moderngl.LINEAR)
-                        t.repeat_x = t.repeat_y = False
-                        if tex[i]:
-                            tex[i][1].release()
-                        tex[i] = (key, t, big)
-                        pending[i] = None
-
-                if tex[0]:
-                    t_now = self._now()
-                    T, _ = self._loop_seconds(P["layers"])
-                    if T:
-                        t_now %= T
-                    LA, LB = P["layers"][0], P["layers"][1]
-                    fbo.use()
-                    ctx.clear(0, 0, 0, 0)
-                    tex[0][1].use(0)
-                    prog["bigA"].value = float(tex[0][2])
-                    prog["offA"].value = (float(LA.get("x", 0)), float(LA.get("y", 0)))
-                    prog["angA"].value = math.radians(float(LA.get("angle", 0)) + float(LA["spin"]) * t_now)
-                    if tex[1] and LB.get("on", True):
-                        tex[1][1].use(1)
-                        prog["bigB"].value = float(tex[1][2])
-                        prog["offB"].value = (float(LB.get("x", 0)), float(LB.get("y", 0)))
-                        prog["angB"].value = math.radians(float(LB.get("angle", 0)) + float(LB["spin"]) * t_now)
-                    hasB = 1 if tex[1] and LB.get("on", True) else 0
-                    prog["hasB"].value = hasB
-                    prog["R"].value = (float(width), float(height))
-                    for k, v in blend.uniforms(P, P["layers"]).items():
-                        prog[k].value = v
-                    vao.render(vertices=3)
-                    ctx.finish()
-                    sender.publish(fbo, fbo_tex, width, height, flip)
-                    frames += 1
+                t_now = self._now()           # unwrapped: see StateStore._fold
+                LA, LB = P["layers"][0], P["layers"][1]
+                fbo.use()
+                ctx.clear(0, 0, 0, 0)
+                for sfx, L in (("A", LA), ("B", LB)):
+                    prog["off" + sfx].value = (float(L.get("x", 0)), float(L.get("y", 0)))
+                    prog["ang" + sfx].value = math.radians(layer_angle(L, t_now) % 360.0)   # small for float32
+                prog["hasB"].value = 1 if LB.get("on", True) else 0
+                prog["R"].value = (float(width), float(height))
+                for k, v in blend.uniforms(P, P["layers"], self._kinds).items():
+                    prog[k].value = v
+                vao.render(vertices=3)
+                ctx.finish()
+                sender.publish(fbo, fbo_tex, width, height, flip)
+                frames += 1
 
                 now = time.perf_counter()
                 if now - fps_t0 >= 1.0:

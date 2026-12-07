@@ -85,6 +85,8 @@ class StateStore:
         """Merge a (partial) state. `layers` may be a list or {index: {...}}."""
         with self.cond:
             d = self.data
+            before = self._motion()
+            t_before = self._now()
             if "size" in patch:                 # square shorthand (OSC /moire/size, old presets)
                 patch = {"width": patch["size"], "height": patch["size"], **patch}
             canvas_changed = False
@@ -141,6 +143,8 @@ class StateStore:
                     d[k] = bool(patch[k])
             if "name" in patch and str(patch["name"]).strip():
                 d["name"] = str(patch["name"]).strip()[:250]
+            if "t" not in patch:
+                self._fold(before, t_before)
             if sync or "t" in patch or "playing" in patch:
                 t_now = float(patch["t"]) if "t" in patch else self._now()
                 if "playing" in patch:
@@ -155,6 +159,20 @@ class StateStore:
         if self.on_change:
             self.on_change(dict(snap["state"], sync=sync))
         return snap
+
+    # Spin changes never jump. Players (the live output, the preview) turn a layer by
+    # angle + phase + spin * t, with t the running clock, unwrapped (it only wraps at the
+    # loop length for the scrub bar and renders, where the picture repeats anyway). A new
+    # spin would move the layer by (new - old) * t at once, so phase takes that back: the
+    # layer carries on from where it was, and the clock isn't touched.
+    def _motion(self):
+        return tuple(float(L["spin"]) for L in self.data["layers"])
+
+    def _fold(self, spins_before, t):
+        for L, old in zip(self.data["layers"], spins_before):
+            new = float(L["spin"])
+            if new != old:
+                L["phase"] = round((float(L.get("phase", 0.0)) + (old - new) * t + 180.0) % 360.0 - 180.0, 4)
 
     def reset(self, what, source):
         """what: 'all', 0 or 1 (a layer), or (layer, key)."""
@@ -174,6 +192,62 @@ class StateStore:
         with self.cond:
             self.cond.wait_for(lambda: self.version > since, timeout)
             return self._snapshot()
+
+
+# ------------------------------------------------------------- saved state ---
+class StateFile:
+    """Keeps the state in a file so the app picks up where it left off (#10).
+
+    Everything is kept except the clock and the live output switch: a restart begins
+    playing from 0 with Spout/Syphon off. Writes wait `delay` seconds after the last
+    change, so dragging a slider doesn't write the file on every step."""
+
+    SKIP = ("t", "playing", "enabled", "sync")
+
+    def __init__(self, path, delay=1.0):
+        self.path = str(path)
+        self.delay = delay
+        self._lock = threading.Lock()
+        self._pending = None
+        self._timer = None
+
+    def restore(self, store):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            return
+        if isinstance(saved, dict):
+            store.apply({k: v for k, v in saved.items() if k not in self.SKIP}, "saved")
+
+    def changed(self, state):
+        with self._lock:
+            self._pending = {k: v for k, v in state.items() if k not in self.SKIP}
+            if self.delay <= 0:
+                timer = None
+            elif self._timer is None:
+                self._timer = timer = threading.Timer(self.delay, self.flush)
+                timer.daemon = True
+            else:
+                return
+        if timer:
+            timer.start()
+        else:
+            self.flush()
+
+    def flush(self):
+        with self._lock:
+            pending, self._pending, self._timer = self._pending, None, None
+        if pending is None:
+            return
+        layers = [{k: v for k, v in L.items() if k != "phase"} for L in pending.get("layers", [])]
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(dict(pending, layers=layers), f, indent=2)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass                        # a full or read-only disk mustn't stop the show
 
 
 # ---------------------------------------------------------------- settings ---
@@ -203,6 +277,7 @@ DEFAULT_SETTINGS = {
     "osc_feedback_echo": False,      # send a change back to the controller that made it
     "update_source": DEFAULT_UPDATE_SOURCE,   # "github:owner/repo" or a URL to a JSON manifest
     "check_updates": True,
+    "render_dir": "",                # blank: the default renders folder
 }
 
 

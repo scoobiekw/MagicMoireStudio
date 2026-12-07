@@ -44,7 +44,7 @@ fi
 COMMON=(--noconfirm --windowed
         --osx-bundle-identifier com.magicmoirestudio.app
         --icon icon.icns
-        --add-data "index.html:."
+        --add-data "index.html:." --add-data "resolume/MoireField.glsl:resolume"
         --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets
         --collect-all syphon --collect-all moderngl --collect-all glcontext
         --exclude-module tkinter --exclude-module matplotlib
