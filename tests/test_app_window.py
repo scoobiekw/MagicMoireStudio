@@ -41,3 +41,25 @@ def test_without_pywebview_the_caller_falls_back_to_the_browser(monkeypatch, tmp
     stopped = threading.Event()
     assert app_window.run("http://127.0.0.1:1", stopped, stopped.set, str(tmp_path)) is False
     assert not stopped.is_set()                           # the server is left running for the browser
+
+
+# --self-test's verdict on what it read from the page in the window (exit code).
+WORKS = {"ready": True, "menus": app_window.MENUS, "panes": 5, "webgl": "WebGL 2.0", "shader_error": False}
+
+
+@pytest.mark.parametrize("change, result", [
+    ({}, 0),
+    ({"webgl": None}, 2),                                 # a machine without a GPU: the page works, the preview can't draw
+    ({"ready": False}, 1),                                # the page never started
+    ({"menus": ["Settings", "Outputs", "Help"]}, 1),
+    ({"panes": 0}, 1),
+    ({"shader_error": True}, 1),
+])
+def test_the_self_test_passes_only_a_working_window(change, result):
+    assert app_window.check({**WORKS, **change}) == result
+
+
+def test_a_self_test_that_never_got_a_window_fails(tmp_path):
+    report = {"error": "no app window"}
+    assert app_window.write_report(report, str(tmp_path / "self-test.json")) == 1
+    assert '"result": 1' in (tmp_path / "self-test.json").read_text()

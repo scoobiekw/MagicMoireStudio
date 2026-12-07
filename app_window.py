@@ -8,8 +8,10 @@ before. Closing the window quits the app; the page's Quit button closes the wind
 If there's no web view (pywebview missing, or no WebView2 runtime), the page
 opens in the browser as it always did.
 """
+import json
 import os
 import threading
+import time
 
 TITLE = "Magic Moire Studio"
 
@@ -33,9 +35,53 @@ class WindowApi:
         self._window.toggle_fullscreen()
 
 
-def run(url, stopped, stop, storage):
+# --self-test: the page as it is once it has started, read from inside the window.
+PROBE = """(() => {
+  const g = document.createElement("canvas").getContext("webgl2");
+  const ready = typeof CFG !== "undefined" && !!CFG && document.querySelectorAll(".menuBtn").length > 0;
+  return { ready, version: ready ? CFG.version : null,
+           menus: [...document.querySelectorAll(".menuBtn")].map(b => b.firstChild.textContent),
+           panes: document.querySelectorAll("#boxes fieldset").length,
+           webgl: g ? g.getParameter(g.VERSION) : null,
+           shader_error: (document.getElementById("status") || {}).textContent.includes("shader error") };
+})()"""
+MENUS = ["File", "Edit", "View", "Playback", "Output", "Help"]
+
+
+def check(report):
+    """The self-test's verdict: 0 the window works, 2 it works but has no WebGL (the preview
+    can't draw: a GPU-less machine), 1 it doesn't work."""
+    if not (report.get("ready") and report.get("menus") == MENUS and report.get("panes") == 5):
+        return 1
+    if report.get("shader_error"):
+        return 1
+    return 0 if report.get("webgl") else 2
+
+
+def self_test(window, report, timeout=60):
+    """Waits for the page to start in the window, reads PROBE into report, closes the window."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            r = window.evaluate_js(PROBE)
+        except Exception as e:                   # not loaded yet
+            r = {"error": str(e)}
+        if isinstance(r, dict) and r.get("ready"):
+            time.sleep(2)                        # the preview's shader compiles just after
+            report.clear()
+            report.update(window.evaluate_js(PROBE))
+            break
+        report.update(r if isinstance(r, dict) else {"error": repr(r)})
+        time.sleep(0.5)
+    else:
+        report["error"] = report.get("error") or "the page didn't start in time"
+    window.destroy()
+
+
+def run(url, stopped, stop, storage, report=None):
     """Shows url in a window until it's closed (then calls stop()) or stopped is set
-    (the server has stopped: Quit in the page, or an update restart).
+    (the server has stopped: Quit in the page, or an update restart). With a report dict
+    (--self-test), it reads the started page into report and closes (see self_test).
 
     Returns False if no window could be made; the caller then opens the browser.
     """
@@ -59,6 +105,8 @@ def run(url, stopped, stop, storage):
             pass
 
     threading.Thread(target=close_when_stopped, daemon=True).start()
+    if report is not None:
+        threading.Thread(target=self_test, args=(window, report), daemon=True).start()
     window.events.closed += stop
     try:
         # private_mode off + a storage folder: localStorage (pane layout, widths) survives restarts.
@@ -67,3 +115,12 @@ def run(url, stopped, stop, storage):
         print(f"App window failed ({e}); opening the browser instead.", flush=True)
         return False
     return True
+
+
+def write_report(report, path):
+    """Saves a self-test's report (with its verdict) where CI and release.ps1 read it."""
+    report["result"] = check(report)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=1)
+    print("Self-test:", json.dumps(report), flush=True)
+    return report["result"]

@@ -732,11 +732,15 @@ if __name__ == "__main__":
             sys.stdout = sys.stderr = open(os.path.join(config_dir(), "log.txt"), "w", encoding="utf-8", buffering=1)
         except OSError:
             pass
+    # --self-test: open the app window, check the page started in it (menus, panes, WebGL), write
+    # self-test.json in the settings folder, and exit 0 (works), 2 (no WebGL) or 1 (doesn't work).
+    # release.ps1 runs it on the built exe, and the Mac release workflow on the built app.
+    SELF_TEST = "--self-test" in sys.argv
     Updater.cleanup_old()
     configure_feedback(settings.data)
-    if settings.data["osc_enabled"]:
+    if settings.data["osc_enabled"] and not SELF_TEST:
         osc.start(settings.data["osc_port"])
-    if settings.data["check_updates"] and settings.data["update_source"]:
+    if settings.data["check_updates"] and settings.data["update_source"] and not SELF_TEST:
         updater.check_async()
     srv = None
     for port in range(PORT, PORT + 20):  # skip ports in use (e.g. a second copy)
@@ -756,7 +760,8 @@ if __name__ == "__main__":
     print(f"Magic Moire Studio {APP_VERSION}, serving {HERE}")
     print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
     print("OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
-    mode = launch_mode(sys.argv, os.environ, settings.data["open_in_browser"])
+    mode = "window" if SELF_TEST else launch_mode(sys.argv, os.environ, settings.data["open_in_browser"])
+    report = {} if SELF_TEST else None
     print("Close the app window, or use Quit in the page, to quit." if mode == "window" else
           "Use the Quit button in the page, or close this window, to quit.", flush=True)
     stopped = threading.Event()
@@ -772,8 +777,10 @@ if __name__ == "__main__":
 
     threading.Thread(target=serve, daemon=True).start()
     try:
-        if mode == "window" and app_window.run(url, stopped, stop, config_dir()):
+        if mode == "window" and app_window.run(url, stopped, stop, config_dir(), report):
             srv.shutdown()
+        elif SELF_TEST:
+            report["error"] = "no app window"
         else:
             if mode != "none":
                 threading.Timer(0.5, lambda: webbrowser.open(url)).start()
@@ -796,3 +803,5 @@ if __name__ == "__main__":
             flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
             subprocess.Popen([updater.restart_exe], creationflags=flags, close_fds=True, env=env,
                              cwd=os.path.dirname(updater.restart_exe))
+    if SELF_TEST:
+        sys.exit(app_window.write_report(report, os.path.join(config_dir(), "self-test.json")))

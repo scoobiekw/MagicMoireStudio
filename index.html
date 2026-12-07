@@ -405,8 +405,8 @@ function buildLayer(L, idx, host) {
     <label>Pattern</label><select data-k="kind">${opts}</select>
     <label>Colour</label><div class="row"><div class="rgba" data-color></div>
       <button class="reset" data-reset="color" title="Reset to default">↺</button></div>
-    ${slider("period", "Spacing (px at output size)", 1, L.period)}
     ${slider("zoom", "Zoom (× the whole pattern)", 0.01, L.zoom)}
+    ${slider("period", "Spacing (px at output size)", 1, L.period)}
     ${slider("duty", "Line weight", 0.01, L.duty)}
     <div data-count>${slider("count", "Count (rays / arms / spokes)", 1, L.count)}</div>
     ${slider("spin", "Spin (°/s, + = clockwise)", 0.1, L.spin)}
