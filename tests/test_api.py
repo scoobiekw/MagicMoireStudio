@@ -286,3 +286,12 @@ def test_look_preset_from_before_zoom_and_curl_recalls_at_their_defaults(app):
 
     a = app("/api/state")["state"]["layers"][0]
     assert (a["zoom"], a["curl"]) == (1, "spin")
+
+
+def test_every_control_group_on_the_page_is_a_foldable_draggable_pane(app):
+    with urllib.request.urlopen(app.base + "/", timeout=10) as r:
+        page = r.read().decode()
+    for name in ["preview", "layerA", "layerB", "blend", "output", "presets", "live", "osc", "updates"]:
+        start = page.index(f'<fieldset data-box="{name}">')
+        pane = page[start:page.index("</fieldset>", start)]
+        assert 'class="grip"' in pane and 'class="fold"' in pane and 'class="boxBody' in pane, name

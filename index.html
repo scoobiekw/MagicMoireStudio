@@ -7,10 +7,27 @@
 <style>
   :root { --bg:#16171a; --panel:#1f2024; --line:#2e3036; --text:#e6e6e6; --dim:#9a9ca3; --accent:#4f8cff; --ok:#4fd18b; --warn:#ffb35c; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, Segoe UI, sans-serif; }
-  .app { display:grid; grid-template-columns: 270px minmax(320px, 1fr) 270px 270px; gap:12px; padding:12px; height:100vh; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; overflow-x:hidden; }
-  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  body { margin:0 auto; padding:16px; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, Segoe UI, sans-serif; }
+  [hidden] { display:none !important; }
+  /* Panes: foldable and draggable, as LiquidTurntable's live page and LEDitor (web_box.h). */
+  #boxes { display:flex; gap:16px; align-items:flex-start; }
+  #boxes > .bcol { flex:1 1 0; min-width:0; min-height:4rem; }
+  #boxes fieldset { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:4px 12px 12px; margin:0 0 16px; min-width:0; }
+  #boxes legend { padding:0 4px; }
+  #boxes legend .dim { font-size:12px; margin-left:4px; }
+  .grip { cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+          color:var(--dim); font-size:1.05rem; padding:0 .4rem 0 .1rem; }
+  @media (pointer:coarse) { .grip { display:inline-block; font-size:2rem; width:3.6rem; height:3.6rem; line-height:3.6rem;
+          padding:0; text-align:center; margin:-1.1rem .1rem -1.1rem -.7rem; vertical-align:middle; } }
+  #boxes fieldset.drag { border-color:var(--accent); box-shadow:0 4px 14px rgba(0,0,0,.5); }
+  #boxes fieldset.drag .grip { cursor:grabbing; }
+  body.bxdrag, body.bxdrag * { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  button.fold { font:inherit; font-size:12px; line-height:1.3; font-weight:600; color:#fff; background:rgba(79,140,255,.8);
+                border:1px solid rgba(79,140,255,.8); border-radius:1rem; padding:1px 9px; margin:0 1px; cursor:pointer; }
+  button.fold:hover { background:var(--accent); border-color:#a9c4ff; }
+  button.fold::after { content:' ▾'; display:inline-block; }
+  button.fold[aria-expanded=false]::after { content:' ▸'; }
+  h2 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
   label { display:block; margin:10px 0 3px; color:var(--dim); }
   label.check { display:flex; gap:8px; align-items:center; color:var(--text); }
   .row { display:flex; gap:8px; align-items:center; }
@@ -25,7 +42,7 @@
   button.reset { padding:2px 7px; line-height:1.2; color:var(--dim); }
   button.reset:hover { color:var(--text); border-color:var(--accent); }
   button.reset.changed { color:var(--accent); }
-  .stage { display:flex; flex-direction:column; align-items:center; gap:10px; min-width:0; }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:10px; min-width:0; padding-top:6px; }
   /* the preview square; the canvas inside keeps the output's aspect ratio (letterboxed) */
   .canvas-wrap { position:relative; width:min(100%, calc(100vh - 120px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line);
                  display:flex; align-items:center; justify-content:center; background:#0b0c0e; }
@@ -39,7 +56,8 @@
   canvas { width:100%; height:100%; display:block; }
   .note { color:var(--warn); font-size:12px; margin-top:4px; }
   .transport { display:flex; gap:8px; align-items:center; width:min(100%, calc(100vh - 120px)); }
-  .transport input { flex:1; }
+  .transport input { flex:1; min-width:0; }
+  .transport .mono { white-space:nowrap; }
   .mono { font-variant-numeric: tabular-nums; }
   .info { background:#121316; border:1px solid var(--line); border-radius:6px; padding:8px; margin-top:10px; color:var(--dim); word-break:break-word; }
   .info b { color:var(--text); }
@@ -59,154 +77,185 @@
   .update { border-color:var(--ok); color:var(--text); }
   a { color:var(--accent); }
   .version { color:var(--dim); font-size:12px; margin-top:10px; }
-  .layerOn { display:flex; gap:8px; align-items:center; margin:-2px 0 6px; color:var(--text); }
+  .layerOn { display:flex; gap:8px; align-items:center; margin:6px 0; color:var(--text); }
   .offNote { display:none; color:var(--dim); margin-top:10px; }
   .layerOff .layerBody { display:none; }
   .layerOff .offNote { display:block; }
 </style>
 </head>
 <body>
-<div class="app">
-  <div class="panel" id="layerA"></div>
-  <div class="stage">
-    <div class="canvas-wrap" id="wrap"><canvas id="view" class="transparent" width="720" height="720"></canvas></div>
-    <div class="transport">
-      <button id="play">Pause</button>
-      <input type="range" id="scrub" min="0" max="1" step="0.0001" value="0">
-      <span class="mono" id="clock">0.00 s</span>
+<div class="info update" id="updateBanner" style="display:none;margin:0 0 16px"></div>
+<div id="boxes">
+  <fieldset data-box="preview">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Preview</button></legend>
+    <div class="boxBody stage">
+      <div class="canvas-wrap" id="wrap"><canvas id="view" class="transparent" width="720" height="720"></canvas></div>
+      <div class="transport">
+        <button id="play">Pause</button>
+        <input type="range" id="scrub" min="0" max="1" step="0.0001" value="0">
+        <span class="mono" id="clock">0.00 s</span>
+      </div>
     </div>
-  </div>
-  <div class="panel" id="layerB"></div>
-  <div class="panel">
-    <div class="info update" id="updateBanner" style="display:none;margin:0 0 12px"></div>
-    <h2>Combine &amp; output</h2>
-    <label>Blend (B over A)</label>
-    <select id="mode"></select>
-    <label>Background</label>
-    <select id="background">
-      <option value="transparent">Transparent (alpha)</option>
-      <option value="white">White</option>
-      <option value="black">Black</option>
-    </select>
-    <label>Codec</label>
-    <select id="codec">
-      <option value="hap">HAP / HAP Alpha (Resolume)</option>
-      <option value="prores">ProRes 4444</option>
-      <option value="png">PNG sequence (numbered frames in a folder)</option>
-    </select>
-    <div class="row">
-      <div><label>Width (px)</label><input type="number" id="width" value="2160" min="64" max="8192" step="4"></div>
-      <div><label>Height (px)</label><input type="number" id="height" value="2160" min="64" max="8192" step="4"></div>
-      <div><label>FPS</label><select id="fps"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select></div>
-    </div>
-    <div class="sizeRow">
-      <select id="sizePick" title="Quick sizes">
-        <option value="">Quick size…</option>
-        <option value="1080x1080">1080 × 1080</option>
-        <option value="1920x1080">1920 × 1080 (HD)</option>
-        <option value="3840x2160">3840 × 2160 (4K UHD)</option>
-        <option value="2160x2160">2160 × 2160</option>
-      </select>
-      <button id="sizeSwap" title="Swap width and height (portrait / landscape)">⇄ Swap</button>
-    </div>
-    <div class="note" id="sizeNote"></div>
-    <label>Duration</label>
-    <select id="duration_mode">
-      <option value="loop">Seamless loop (from spin rates)</option>
-      <option value="fixed">Fixed length</option>
-    </select>
-    <div class="row">
-      <div><label>Fixed (s)</label><input type="number" id="duration" value="10" min="0.1" step="0.1"></div>
-      <div><label>Max loop (s)</label><input type="number" id="max_loop" value="120" min="1" step="1"></div>
-    </div>
-    <div class="info" id="loopInfo">…</div>
-    <label>Renders folder</label>
-    <div class="row">
-      <input type="text" id="renderDir" spellcheck="false" title="Where MOVs and PNG frames are saved. Clear it for the default folder.">
-      <button id="chooseDir">Choose…</button>
-    </div>
-    <div class="btns">
-      <button class="primary" id="render">Render MOV</button>
-      <button id="cancel" disabled>Cancel</button>
-      <button id="savePng" title="Save the frame shown in the preview as a PNG at the output size">Save PNG frame</button>
-      <button id="openFolder">Open renders folder</button>
-    </div>
-    <div class="bar"><div id="progress"></div></div>
-    <div class="status" id="status"></div>
+  </fieldset>
 
-    <hr>
-    <h2>Presets</h2>
-    <label>Look (layers, colours, blend, background)</label>
-    <select id="lookList" size="5" class="presetList"></select>
-    <div class="row" style="margin-top:6px">
-      <span class="dim">Recall into</span>
-      <button data-recall="a">A</button><button data-recall="b">B</button><button data-recall="both" class="primary">Both</button>
-    </div>
-    <div class="row" style="margin-top:6px">
-      <span class="dim">using the preset's</span>
-      <select id="recallSource" title="Which layer of the preset to use when recalling into A or B">
-        <option value="">same layer</option><option value="a">Layer A</option><option value="b">Layer B</option>
+  <fieldset data-box="layerA">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Layer A</button><span class="dim">OSC /moire/a/…</span></legend>
+    <div class="boxBody" id="layerA"></div>
+  </fieldset>
+
+  <fieldset data-box="layerB">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Layer B</button><span class="dim">OSC /moire/b/…</span></legend>
+    <div class="boxBody" id="layerB"></div>
+  </fieldset>
+
+  <fieldset data-box="blend">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Blend</button></legend>
+    <div class="boxBody">
+      <label>Blend (B over A)</label>
+      <select id="mode"></select>
+      <label>Background</label>
+      <select id="background">
+        <option value="transparent">Transparent (alpha)</option>
+        <option value="white">White</option>
+        <option value="black">Black</option>
       </select>
     </div>
-    <div class="row" style="margin-top:6px">
-      <input type="text" id="lookName" placeholder="Name" style="flex:1;min-width:0">
-      <button id="lookSave">Save look</button><button id="lookDelete" title="Delete the selected look">Delete</button>
-    </div>
-    <label>Output (width, height, FPS, codec, duration)</label>
-    <select id="outputList" size="3" class="presetList"></select>
-    <div class="row" style="margin-top:6px"><button id="outputRecall" class="primary">Recall output settings</button></div>
-    <div class="row" style="margin-top:6px">
-      <input type="text" id="outputName" placeholder="Name" style="flex:1;min-width:0">
-      <button id="outputSave">Save output</button><button id="outputDelete">Delete</button>
-    </div>
-    <div class="btns">
-      <a href="/api/presets/export" download><button type="button">Export presets…</button></a>
-      <button id="importBtn">Import presets…</button>
-      <input type="file" id="importFile" accept=".json,application/json" hidden>
-    </div>
-    <div class="status" id="presetStatus"></div>
+  </fieldset>
 
-    <hr>
-    <h2><span class="backendName">Spout</span> output (live)</h2>
-    <label class="check"><input type="checkbox" id="spoutOn"> Send to <span class="backendName">Spout</span></label>
-    <label>Sender name</label>
-    <input type="text" id="spoutName" value="Magic Moire Studio">
-    <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
-    <div class="info" id="spoutInfo">Off. Uses the output width and height, FPS, blend and background above; follows play, pause and scrub.</div>
-
-    <hr>
-    <h2>OSC control</h2>
-    <label class="check"><input type="checkbox" id="oscOn"> Listen for OSC</label>
-    <div class="row"><label style="margin:6px 0">UDP port</label><input type="number" id="oscPort" value="9000" min="1024" max="65535" style="width:80px"></div>
-    <div class="info" id="oscInfo">…</div>
-    <label class="check"><input type="checkbox" id="fbOn"> Send feedback to controllers</label>
-    <div class="row"><label style="margin:6px 0">Send to host</label><input type="text" id="fbHost" placeholder="optional, e.g. 192.168.1.20" style="flex:1;min-width:0"></div>
-    <div class="row"><label style="margin:6px 0">Send to port</label><input type="number" id="fbPort" value="9001" min="1024" max="65535" style="width:80px"></div>
-    <label class="check"><input type="checkbox" id="fbReply"> Reply to whichever device last sent OSC</label>
-    <label class="check"><input type="checkbox" id="fbEcho"> Echo a change back to the controller that made it</label>
-    <div class="info" id="fbInfo">Off.</div>
-    <details><summary>Recent messages</summary><div class="info oscLog" id="oscLog">None yet.</div></details>
-    <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
-
-    <hr>
-    <h2>Updates</h2>
-    <div class="info" id="updateInfo">…</div>
-    <div class="btns">
-      <button id="updCheck">Check now</button>
-      <button class="primary" id="updInstall" style="display:none">Install &amp; restart</button>
-      <a id="updLink" href="#" target="_blank" rel="noopener" style="display:none;align-self:center">Release page</a>
+  <fieldset data-box="output">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Output &amp; render</button></legend>
+    <div class="boxBody">
+      <label>Codec</label>
+      <select id="codec">
+        <option value="hap">HAP / HAP Alpha (Resolume)</option>
+        <option value="prores">ProRes 4444</option>
+        <option value="png">PNG sequence (numbered frames in a folder)</option>
+      </select>
+      <div class="row">
+        <div><label>Width (px)</label><input type="number" id="width" value="2160" min="64" max="8192" step="4"></div>
+        <div><label>Height (px)</label><input type="number" id="height" value="2160" min="64" max="8192" step="4"></div>
+        <div><label>FPS</label><select id="fps"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select></div>
+      </div>
+      <div class="sizeRow">
+        <select id="sizePick" title="Quick sizes">
+          <option value="">Quick size…</option>
+          <option value="1080x1080">1080 × 1080</option>
+          <option value="1920x1080">1920 × 1080 (HD)</option>
+          <option value="3840x2160">3840 × 2160 (4K UHD)</option>
+          <option value="2160x2160">2160 × 2160</option>
+        </select>
+        <button id="sizeSwap" title="Swap width and height (portrait / landscape)">⇄ Swap</button>
+      </div>
+      <div class="note" id="sizeNote"></div>
+      <label>Duration</label>
+      <select id="duration_mode">
+        <option value="loop">Seamless loop (from spin rates)</option>
+        <option value="fixed">Fixed length</option>
+      </select>
+      <div class="row">
+        <div><label>Fixed (s)</label><input type="number" id="duration" value="10" min="0.1" step="0.1"></div>
+        <div><label>Max loop (s)</label><input type="number" id="max_loop" value="120" min="1" step="1"></div>
+      </div>
+      <div class="info" id="loopInfo">…</div>
+      <label>Renders folder</label>
+      <div class="row">
+        <input type="text" id="renderDir" spellcheck="false" title="Where MOVs and PNG frames are saved. Clear it for the default folder.">
+        <button id="chooseDir">Choose…</button>
+      </div>
+      <div class="btns">
+        <button class="primary" id="render">Render MOV</button>
+        <button id="cancel" disabled>Cancel</button>
+        <button id="savePng" title="Save the frame shown in the preview as a PNG at the output size">Save PNG frame</button>
+        <button id="openFolder">Open renders folder</button>
+      </div>
+      <div class="bar"><div id="progress"></div></div>
+      <div class="status" id="status"></div>
     </div>
-    <details><summary>Update source</summary>
-      <label>GitHub repo (github:owner/repo) or manifest URL</label>
-      <input type="text" id="updSource" placeholder="blank = official GitHub releases">
-      <label class="check"><input type="checkbox" id="updAuto"> Check when the app starts</label>
-      <div class="btns"><button id="updSave">Save</button></div>
-    </details>
+  </fieldset>
 
-    <hr>
-    <button id="quit" style="width:100%">Quit Magic Moire Studio</button>
-    <div class="version" id="version"></div>
-  </div>
+  <fieldset data-box="presets">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Presets</button></legend>
+    <div class="boxBody">
+      <label>Look (layers, colours, blend, background)</label>
+      <select id="lookList" size="5" class="presetList"></select>
+      <div class="row" style="margin-top:6px">
+        <span class="dim">Recall into</span>
+        <button data-recall="a">A</button><button data-recall="b">B</button><button data-recall="both" class="primary">Both</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <span class="dim">using the preset's</span>
+        <select id="recallSource" title="Which layer of the preset to use when recalling into A or B">
+          <option value="">same layer</option><option value="a">Layer A</option><option value="b">Layer B</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="lookName" placeholder="Name" style="flex:1;min-width:0">
+        <button id="lookSave">Save look</button><button id="lookDelete" title="Delete the selected look">Delete</button>
+      </div>
+      <label>Output (width, height, FPS, codec, duration)</label>
+      <select id="outputList" size="3" class="presetList"></select>
+      <div class="row" style="margin-top:6px"><button id="outputRecall" class="primary">Recall output settings</button></div>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="outputName" placeholder="Name" style="flex:1;min-width:0">
+        <button id="outputSave">Save output</button><button id="outputDelete">Delete</button>
+      </div>
+      <div class="btns">
+        <a href="/api/presets/export" download><button type="button">Export presets…</button></a>
+        <button id="importBtn">Import presets…</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+      <div class="status" id="presetStatus"></div>
+    </div>
+  </fieldset>
+
+  <fieldset data-box="live">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true"><span class="backendName">Spout</span> output (live)</button></legend>
+    <div class="boxBody">
+      <label class="check"><input type="checkbox" id="spoutOn"> Send to <span class="backendName">Spout</span></label>
+      <label>Sender name</label>
+      <input type="text" id="spoutName" value="Magic Moire Studio">
+      <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
+      <div class="info" id="spoutInfo">Off. Uses the output width and height, FPS, blend and background; follows play, pause and scrub.</div>
+    </div>
+  </fieldset>
+
+  <fieldset data-box="osc">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">OSC control</button></legend>
+    <div class="boxBody">
+      <label class="check"><input type="checkbox" id="oscOn"> Listen for OSC</label>
+      <div class="row"><label style="margin:6px 0">UDP port</label><input type="number" id="oscPort" value="9000" min="1024" max="65535" style="width:80px"></div>
+      <div class="info" id="oscInfo">…</div>
+      <label class="check"><input type="checkbox" id="fbOn"> Send feedback to controllers</label>
+      <div class="row"><label style="margin:6px 0">Send to host</label><input type="text" id="fbHost" placeholder="optional, e.g. 192.168.1.20" style="flex:1;min-width:0"></div>
+      <div class="row"><label style="margin:6px 0">Send to port</label><input type="number" id="fbPort" value="9001" min="1024" max="65535" style="width:80px"></div>
+      <label class="check"><input type="checkbox" id="fbReply"> Reply to whichever device last sent OSC</label>
+      <label class="check"><input type="checkbox" id="fbEcho"> Echo a change back to the controller that made it</label>
+      <div class="info" id="fbInfo">Off.</div>
+      <details><summary>Recent messages</summary><div class="info oscLog" id="oscLog">None yet.</div></details>
+      <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
+    </div>
+  </fieldset>
+
+  <fieldset data-box="updates">
+    <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Updates</button></legend>
+    <div class="boxBody">
+      <div class="info" id="updateInfo">…</div>
+      <div class="btns">
+        <button id="updCheck">Check now</button>
+        <button class="primary" id="updInstall" style="display:none">Install &amp; restart</button>
+        <a id="updLink" href="#" target="_blank" rel="noopener" style="display:none;align-self:center">Release page</a>
+      </div>
+      <details><summary>Update source</summary>
+        <label>GitHub repo (github:owner/repo) or manifest URL</label>
+        <input type="text" id="updSource" placeholder="blank = official GitHub releases">
+        <label class="check"><input type="checkbox" id="updAuto"> Check when the app starts</label>
+        <div class="btns"><button id="updSave">Save</button></div>
+      </details>
+      <hr>
+      <button id="quit" style="width:100%">Quit Magic Moire Studio</button>
+      <div class="version" id="version"></div>
+    </div>
+  </fieldset>
 </div>
 
 <script>
@@ -234,7 +283,7 @@ function slider(id, label, step, value) {
 // ---------------------------------------------------------------- layers
 function buildLayer(L, idx, host) {
   const opts = Object.entries(PATTERNS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
-  const box = el(`<div><h2>Layer ${"AB"[idx]} <span style="text-transform:none;letter-spacing:0">· OSC /moire/${"ab"[idx]}/…</span></h2>
+  const box = el(`<div>
     ${idx > 0 ? `<label class="layerOn"><input type="checkbox" data-on checked> Show layer ${"AB"[idx]}</label>
       <div class="offNote">Layer ${"AB"[idx]} is hidden. Only layer A is shown, rendered and sent live, and the loop length comes from layer A alone.</div>` : ""}
     <div class="layerBody">
@@ -770,6 +819,147 @@ $("updInstall").onclick = installUpdate;
 $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value, check_updates: $("updAuto").checked })
   .then(() => setTimeout(pollUpdate, 1500));
 
+// ---------------------------------------------------------------- panes
+// Foldable, draggable panes, ported from LiquidTurntable's web_box.h (its live page and LEDitor).
+// Each pane is a <fieldset data-box=NAME> in #boxes; its legend has a grip and a fold pill that
+// shows and hides the pane's .boxBody.
+//   fold(pill, body, key, open)  the pill shows and hides body; open is the default, and
+//                                localStorage[key] keeps the choice.
+//   boxes(key)                   lays the panes out in as many W px columns as the window has room
+//                                for (1 to 4), and lets them be dragged by their grips to any place
+//                                in any column. Pointer events, so a finger works as well as a
+//                                mouse: the dragged pane stays where it is while its neighbours
+//                                move past it, and the page scrolls near the top and bottom edges.
+//   Each column count keeps its own arrangement: localStorage[key] for one column, key+N for N, as
+//   box,box|box|box,box (columns left to right, panes top to bottom). A column count with nothing
+//   kept yet starts from the one-column order, each pane going into the shortest column so far. A
+//   pane the kept arrangement doesn't name (added since) goes after the pane it follows in that
+//   order (first if it is first).
+//   iPadOS Safari starts its own text selection (or a scroll) on a touch before the page sees it,
+//   and a pointer event's preventDefault doesn't stop that: the grip's touchstart is cancelled too
+//   (a listener that isn't passive), the grip has no press-and-hold menu, and while a pane is
+//   dragged the page can't be selected (body.bxdrag). On a touch screen the grip is finger-sized.
+function fold(pill, body, key, open) {
+  const set = o => {
+    open = o; body.hidden = !o; pill.setAttribute("aria-expanded", o);
+    try { localStorage.setItem(key, o ? "1" : "0"); } catch (e) { /* private mode */ }
+  };
+  try { const v = localStorage.getItem(key); if (v) open = v === "1"; } catch (e) { /* private mode */ }
+  set(open);
+  pill.addEventListener("click", () => set(!open));
+}
+function boxes(key) {
+  const BX = $("boxes"), all = [...BX.children], W = 440, G = 16;
+  let N = 0, drag = null;
+  const nm = f => f.dataset.box;
+  const get = k => all.find(f => nm(f) === k) || null;
+  const kept = n => {
+    try {
+      const s = localStorage.getItem(n > 1 ? key + n : key);
+      return s ? s.split("|").map(c => c ? c.split(",") : []) : null;
+    } catch (e) { return null; }
+  };
+  // The one-column order: as kept, with any pane added since after the one it follows.
+  function order() {
+    const o = [], L = kept(1);
+    if (L) L[0].forEach(k => { const f = get(k); if (f && !o.includes(f)) o.push(f); });
+    all.forEach((f, i) => { if (!o.includes(f)) o.splice(i ? o.indexOf(all[i - 1]) + 1 : 0, 0, f); });
+    return o;
+  }
+  function layout(n) {
+    const c = [], h = [], L = kept(n), o = order();
+    for (let i = 0; i < n; i++) { c.push([]); h.push(0); }
+    const has = f => c.some(x => x.includes(f));
+    if (L) L.forEach((col, i) => col.forEach(k => { const f = get(k); if (f && !has(f)) c[Math.min(i, n - 1)].push(f); }));
+    o.forEach((f, i) => {
+      if (has(f)) return;
+      if (L) {
+        for (const col of c) { const at = i ? col.indexOf(o[i - 1]) : -1; if (at >= 0) { col.splice(at + 1, 0, f); return; } }
+        c[0].unshift(f);
+        return;
+      }
+      let s = 0;
+      for (let j = 1; j < n; j++) if (h[j] < h[s]) s = j;
+      c[s].push(f); h[s] += f.offsetHeight + G;
+    });
+    return c;
+  }
+  const cols = () => [...BX.children];
+  function apply(c) {
+    BX.textContent = "";
+    for (const col of c) {
+      const d = document.createElement("div");
+      d.className = "bcol";
+      col.forEach(f => d.appendChild(f));
+      BX.appendChild(d);
+    }
+  }
+  function fit() {
+    const pad = 32, n = Math.max(1, Math.min(4, Math.floor((window.innerWidth - pad + G) / (W + G))));
+    if (n === N) return;
+    N = n;
+    document.body.style.maxWidth = n > 1 ? `${n * W + (n - 1) * G + pad}px` : "";
+    apply(layout(n));
+  }
+  fit();
+  window.addEventListener("resize", () => { if (!drag) requestAnimationFrame(fit); });
+
+  const mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+  // Put the dragged pane where the pointer is: in the nearest column, before the first pane whose
+  // middle is below the pointer.
+  function place() {
+    const { x, y } = drag;
+    let t = null, best = 1e9;
+    for (const c of cols()) {
+      const r = c.getBoundingClientRect(), d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      if (d < best) { best = d; t = c; }
+    }
+    if (!t) return;
+    const b = [...t.children].find(f => f !== drag.el && y < mid(f));
+    if (b) { if (drag.el.nextElementSibling !== b) t.insertBefore(drag.el, b); }
+    else if (t.lastElementChild !== drag.el) t.appendChild(drag.el);
+  }
+  function roll() {   // scroll the page while the pointer is near its top or bottom
+    if (!drag) return;
+    const y = drag.y, H = window.innerHeight, E = Math.min(80, H / 5);
+    const s = y < E ? -(E - y) / 3 : y > H - E ? (y - H + E) / 3 : 0;
+    if (s) { window.scrollBy(0, s); place(); }
+    requestAnimationFrame(roll);
+  }
+  BX.addEventListener("pointerdown", e => {
+    const grip = e.target.closest(".grip");
+    if (!grip) return;
+    e.preventDefault();
+    drag = { el: grip.closest("fieldset"), id: e.pointerId, x: e.clientX, y: e.clientY };
+    drag.el.classList.add("drag");
+    document.body.classList.add("bxdrag");
+    try { window.getSelection()?.removeAllRanges(); } catch (x) { /* nothing selected */ }
+    try { grip.setPointerCapture(e.pointerId); } catch (x) { /* pointer already gone */ }
+    requestAnimationFrame(roll);
+  });
+  BX.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    place();
+  });
+  function drop() {
+    if (!drag) return;
+    drag.el.classList.remove("drag");
+    document.body.classList.remove("bxdrag");
+    drag = null;
+    try { localStorage.setItem(N > 1 ? key + N : key, cols().map(c => [...c.children].map(nm).join()).join("|")); }
+    catch (e) { /* private mode */ }
+    fit();   // the window may have been resized mid-drag
+  }
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) BX.addEventListener(t, drop);
+  BX.addEventListener("touchstart", e => { if (e.target.closest?.(".grip")) e.preventDefault(); }, { passive: false });
+}
+function panes() {
+  document.querySelectorAll("#boxes fieldset[data-box]").forEach(f =>
+    fold(f.querySelector("legend .fold"), f.querySelector(".boxBody"), "mmsFold-" + f.dataset.box, true));
+  boxes("mmsPanes");
+}
+
 // ---------------------------------------------------------------- start
 (async () => {
   CFG = await fetch("/api/config").then(r => r.json());
@@ -786,7 +976,8 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
   layers = CFG.defaults.map(d => ({ ...d }));
   buildLayer(layers[0], 0, $("layerA"));
   buildLayer(layers[1], 1, $("layerB"));
-  listen();               // first answer applies the app's current state
+  panes();               // after the layers are built, so their heights count in the first layout
+  listen();              // first answer applies the app's current state
   await sleep(150);
   updateLoop(); poll(); pollOsc(); pollUpdate(); pollLive(); loadPresets();
   try { await initGL(); } catch (e) { setStatus("Preview shader error: " + e.message, true); }
