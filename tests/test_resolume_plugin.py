@@ -29,9 +29,9 @@ FF_GET_INFO, FF_INITIALISE_V2, FF_DEINITIALISE = 0, 34, 2
 FF_GET_NUM_PARAMETERS, FF_GET_PARAMETER_NAME, FF_SET_PARAMETER = 4, 5, 8
 FF_SET_BEATINFO, FF_GET_PARAM_GROUP, FF_GET_PARAM_DISPLAY_NAME = 38, 50, 51
 FF_PROCESS_OPENGL, FF_INSTANTIATE_GL, FF_DEINSTANTIATE_GL = 17, 18, 19
-PARAM = {"Pattern": 0, "Spacing": 1, "Weight": 2, "Count": 3, "Spin": 4, "Angle": 5,
-         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Blend": 11,
-         "Zoom": 12, "Curl": 13, "Opacity": 14}   # Opacity last: saved compositions keep their params
+NAMES = ["Pattern", "Zoom", "Spacing", "Weight", "Count", "Spin", "Curl", "Angle", "OffsetX", "OffsetY",
+         "Color", "Color_green", "Color_blue", "Blend", "Opacity"]     # the app's layer-pane order
+PARAM = {n: i for i, n in enumerate(NAMES)}
 FOLLOW_SPIN, CLOCKWISE, COUNTERCLOCKWISE = 0, 1, 2
 
 

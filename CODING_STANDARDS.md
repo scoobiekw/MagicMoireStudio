@@ -16,4 +16,4 @@ Tests drive the public seams: the real HTTP server (`tests/test_api.py`), `OscCo
 
 ## Old saved data keeps loading
 
-Presets, exported preset files and OSC addresses outlive releases. A renamed or split setting still accepts its old form (e.g. `size` sets a square `width` x `height`), and TouchOSC layouts built for an older version keep working.
+Presets, exported preset files and OSC addresses outlive releases. A renamed or split setting still accepts its old form (e.g. `size` sets a square `width` x `height`), and TouchOSC layouts built for an older version keep working. Resolume saves a plugin's parameters by name (`a_zoom`), not position, so a plugin parameter can move to sit with its group but never be renamed.
