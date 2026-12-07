@@ -1,9 +1,9 @@
-# Builds the "Moire Pattern" Resolume (FFGL) plugin for Windows and macOS.
-#   On every push that touches resolume/: build both, keep them as workflow artifacts.
+# Builds the Resolume (FFGL) plugins, "Moire Pattern" and "Moire Synth", for Windows and macOS.
+#   On every push that touches resolume/: build them, keep them as workflow artifacts.
 #   When a release is published (or run by hand with a tag): also attach them to it:
-#     MoirePattern.dll                     Windows
-#     MoirePattern-FFGL-osx-universal.zip  macOS bundle, Apple Silicon + Intel
-# The Mac zip avoids "mac" in its name: the app's updater picks any .zip with "mac" in it.
+#     MoirePattern.dll, MoireSynth.dll                     Windows
+#     MoirePattern-FFGL-osx-universal.zip, MoireSynth-...  macOS bundles, Apple Silicon + Intel
+# The Mac zips avoid "mac" in their names: the app's updater picks any .zip with "mac" in it.
 name: Resolume plugin
 
 on:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to attach the plugin to (leave empty to only build)
+        description: Release tag to attach the plugins to (leave empty to only build)
         required: false
 
 permissions:
@@ -25,14 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            asset: MoirePattern.dll
-          - os: macos-15
-            asset: MoirePattern-FFGL-osx-universal.zip
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      PLUGINS: MoirePattern MoireSynth
     steps:
       - uses: actions/checkout@v4
 
@@ -44,26 +41,31 @@ jobs:
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: cp build/resolume/Release/MoirePattern.dll "${{ matrix.asset }}"
+        run: |
+          mkdir dist-plugins
+          for p in $PLUGINS; do cp "build/resolume/Release/$p.dll" dist-plugins/; done
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          b=build/resolume/MoirePattern.bundle
-          lipo -info "$b/Contents/MacOS/MoirePattern"
-          lipo -info "$b/Contents/MacOS/MoirePattern" | grep -q arm64
-          lipo -info "$b/Contents/MacOS/MoirePattern" | grep -q x86_64
-          nm -gU "$b/Contents/MacOS/MoirePattern" | grep -q _plugMain
-          ditto -c -k --sequesterRsrc --keepParent "$b" "${{ matrix.asset }}"
+          mkdir dist-plugins
+          for p in $PLUGINS; do
+            b="build/resolume/$p.bundle"
+            lipo -info "$b/Contents/MacOS/$p"
+            lipo -info "$b/Contents/MacOS/$p" | grep -q arm64
+            lipo -info "$b/Contents/MacOS/$p" | grep -q x86_64
+            nm -gU "$b/Contents/MacOS/$p" | grep -q _plugMain
+            ditto -c -k --sequesterRsrc --keepParent "$b" "dist-plugins/$p-FFGL-osx-universal.zip"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: resolume-plugins-${{ runner.os }}
+          path: dist-plugins/*
 
       - name: Attach to the release
         if: env.TAG != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "${{ matrix.asset }}" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist-plugins/* --clobber --repo "$GITHUB_REPOSITORY"
