@@ -42,8 +42,11 @@ BACKGROUNDS = {"transparent": None, "white": (1.0, 1.0, 1.0), "black": (0.0, 0.0
 #   cw / ccw: curled as if turning that way, whatever the spin.
 #   spin: follows the spin, so the arms trail behind the turn. When the spin reverses the
 #   bend eases through straight to the other side over CURL_SECONDS (LiquidTurntable's
-#   kFollowMs), so the arms wind round instead of flipping. Stopped, they keep the last way.
+#   kFollowMs), so the arms wind round instead of flipping, and the spin eases with them:
+#   the spiral slows, stops as the arms straighten, and comes back the other way
+#   (spin_lag). Stopped, they keep the last way.
 CURLS = ["spin", "cw", "ccw"]
+CURLED = ("spiral", "log_spiral")     # the patterns the curl bends (moire_studio.PATTERNS keys)
 CURL_LABELS = {"spin": "Follow spin", "cw": "Clockwise", "ccw": "Counterclockwise"}
 CURL_SECONDS = 5.0      # a whole reversal, -1 to 1
 
@@ -67,6 +70,34 @@ def bend_at(L, t=None):
         return to
     b, step = float(L["bend"]), max(0.0, t - float(L.get("bend_t", 0))) * 2.0 / CURL_SECONDS
     return min(to, b + step) if b < to else max(to, b - step)
+
+
+def spin_lag(L, t=None):
+    """Degrees a following spiral is behind angle + phase + spin * t at time t while its
+    spin eases through a reversal; 0 once settled (and for renders, t None).
+
+    It turns at spin - |spin| * (bend - bend_to), the bend easing at k = 2 / CURL_SECONDS
+    a second: the old way at first, still when the arms are straight, the new way once
+    they've wound round. The lag is that turn's shortfall, from t to the end of the change."""
+    if (t is None or "bend" not in L or L.get("curl", "spin") != "spin" or L.get("kind") not in CURLED):
+        return 0.0
+    d = float(L["bend"]) - bend_at(L)
+    if d == 0:
+        return 0.0
+    k = 2.0 / CURL_SECONDS
+    end = abs(d) / k
+    u = min(end, max(0.0, t - float(L.get("bend_t", 0))))
+
+    def gone(x):                        # integral of (bend - bend_to) over the first x seconds
+        return d * x - (k if d > 0 else -k) * x * x / 2
+
+    return abs(float(L.get("spin", 0))) * (gone(end) - gone(u))
+
+
+def layer_turn(L, t):
+    """A layer's turn in degrees at time t on the running clock, as the players draw it
+    (phase: what StateStore folded in so changes never jump)."""
+    return float(L.get("angle", 0)) + float(L.get("phase", 0)) + float(L["spin"]) * t + spin_lag(L, t)
 
 
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")

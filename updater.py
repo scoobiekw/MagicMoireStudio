@@ -27,7 +27,13 @@ TIMEOUT = 15
 
 
 def _ver(s):
-    return tuple(int(x) for x in re.findall(r"\d+", str(s))[:3]) or (0,)
+    """Comparable version: "1.5.0-rc.2" ranks after "1.5.0-rc.1" and before "1.5.0"."""
+    m = re.match(r"\D*(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\W*rc\W*(\d+))?", str(s), re.I)
+    if not m:
+        return (0,)
+    final = m.group(4) is None
+    core = tuple(int(g or 0) for g in m.groups()[:3])
+    return core + ((1, 0) if final else (0, int(m.group(4))))
 
 
 def variant(here, frozen):

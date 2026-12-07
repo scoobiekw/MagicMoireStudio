@@ -72,9 +72,7 @@ class _SyphonBackend:
         self.server.stop()
 
 
-def layer_angle(L, t):
-    """A layer's turn in degrees at time t (phase: turns folded in when the spin changed)."""
-    return float(L.get("angle", 0)) + float(L.get("phase", 0)) + float(L["spin"]) * t
+layer_angle = blend.layer_turn      # a layer's turn in degrees at time t on the running clock
 
 
 def _make_backend(name):

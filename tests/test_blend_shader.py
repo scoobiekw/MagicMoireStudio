@@ -127,8 +127,8 @@ def test_spiral_half_way_through_a_reversal_is_straight_radial_lines(gpu, kind):
     # arms are straight, so 12 arms are the 12 radial lines the renders draw
     st = state("alpha", "black", on=False)
     st["layers"][0].update(kind=kind, count=12, curl="spin", spin=-7, bend=-1.0, bend_t=10.0, bend_to=1.0)
-    radial = state("alpha", "black", on=False)
-    radial["layers"][0].update(kind="radial", count=12, spin=-7)
+    radial = state("alpha", "black", on=False)            # turned where the easing spiral is
+    radial["layers"][0].update(kind="radial", count=12, spin=0, angle=layer_angle(st["layers"][0], 12.5))
     got = gpu_frame(gpu, st, 12.5, live=True)[..., :3].astype(np.float32)
     want = app_frame(radial, 12.5).astype(np.float32)
     diff = np.abs(got - want) / 255

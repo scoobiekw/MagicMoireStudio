@@ -8,9 +8,11 @@ import os
 import struct
 import sys
 import tempfile
+import time
 
 import numpy as np
 import pytest
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -149,3 +151,25 @@ def test_fixed_curl_bends_the_arms_that_way(host, curl, bend):
 def test_follow_spin_starts_trailing_the_spin_without_winding_round(host):
     # the first frame knows the spin: a clockwise one is trailed at once (as the app opens)
     assert np.abs(spiral_on_black(host, Spin=0.001) - spiral(-1.0)).mean() < 0.01
+
+
+def turned_spiral(degrees, bend):
+    """The app's 3-arm spiral, curled by bend and turned clockwise by degrees."""
+    big = 368                                        # covers 256 x 256 at any turn
+    a = moire_studio.pattern_u8("spiral", big, 24.0, 0.5, 3, 256, bend=bend)
+    return moire_studio.layer_frame(Image.fromarray(a, "L"), big, 0, 0, 256, 256, degrees)
+
+
+def test_reversed_spin_eases_a_following_spiral_round(host):
+    # Spin 90 then -90: easing, the spiral first carries on clockwise, at 90 - 36u deg/s for
+    # u seconds, so half a second on it has turned 90u - 18u^2 = ~40 deg, not back 45.
+    spiral_on_black(host, Spin=90)
+    host.set("Spin", -90)
+    start = time.perf_counter()
+    while time.perf_counter() - start < 0.5:
+        time.sleep(0.02)
+        frame = host.draw()[..., 0] / 255.0
+    u = time.perf_counter() - start
+    eased, instant, bend = 90 * u - 18 * u * u, -90 * u, -1 + 0.4 * u    # the arms straighten either way
+    assert np.abs(frame - turned_spiral(eased, bend)).mean() < 0.05
+    assert np.abs(frame - turned_spiral(instant, bend)).mean() > 0.2

@@ -206,7 +206,7 @@ def test_pattern_stays_centred_when_width_and_height_differ_in_odd_or_even(app, 
 # preview and live output): +x moves right, +y moves down, + angle turns clockwise.
 def frame_with(app, layer):
     app("/api/state", {"client": "test", "state": {
-        "width": 400, "height": 300, "background": "white", "playing": False,
+        "width": 400, "height": 300, "background": "white", "playing": False, "t": 0,
         "layers": {"0": {"color": "#000000", "spin": 0, **layer}, "1": {"on": False}}}})
     return png_pixels(app("/api/png", {"t": 0})["path"])[..., 0]
 

@@ -34,7 +34,7 @@ The files are attached to each [release](https://github.com/scoobiekw/MagicMoire
 | **Colour** | The line colour (white by default). |
 | **Background** | Transparent, black or white. |
 | **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
-| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn; when Spin changes sign they ease through straight to the other side over 5 s. *Clockwise* / *Counterclockwise* fix the curl as if turning that way. |
+| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn; when Spin changes sign the spiral slows, stops as its arms straighten and comes back the other way, over 5 s. *Clockwise* / *Counterclockwise* fix the curl as if turning that way. |
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
 

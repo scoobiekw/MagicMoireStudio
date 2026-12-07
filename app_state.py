@@ -7,9 +7,9 @@ import sys
 import threading
 import time
 
-from blend import CURLS, MODES, bend_at, curl_target, mode_name, parse_color
+from blend import CURLS, MODES, bend_at, curl_target, layer_turn, mode_name, parse_color
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0-rc.1"
 REPO = "scoobiekw/MagicMoireStudio"
 DEFAULT_UPDATE_SOURCE = f"github:{REPO}"
 
@@ -90,8 +90,8 @@ class StateStore:
         """Merge a (partial) state. `layers` may be a list or {index: {...}}."""
         with self.cond:
             d = self.data
-            before = self._motion()
             t_before = self._now()
+            before = self._motion(t_before)
             curls = [(bend_at(L, t_before), float(L.get("bend_to", curl_target(L)))) for L in d["layers"]]
             if "size" in patch:                 # square shorthand (OSC /moire/size, old presets)
                 patch = {"width": patch["size"], "height": patch["size"], **patch}
@@ -151,9 +151,9 @@ class StateStore:
                     d[k] = bool(patch[k])
             if "name" in patch and str(patch["name"]).strip():
                 d["name"] = str(patch["name"]).strip()[:250]
+            self._curl(curls, t_before, settle="t" in patch)
             if "t" not in patch:
                 self._fold(before, t_before)
-            self._curl(curls, t_before, settle="t" in patch)
             if sync or "t" in patch or "playing" in patch:
                 t_now = float(patch["t"]) if "t" in patch else self._now()
                 if "playing" in patch:
@@ -170,18 +170,20 @@ class StateStore:
         return snap
 
     # Spin changes never jump. Players (the live output, the preview) turn a layer by
-    # angle + phase + spin * t, with t the running clock, unwrapped (it only wraps at the
-    # loop length for the scrub bar and renders, where the picture repeats anyway). A new
-    # spin would move the layer by (new - old) * t at once, so phase takes that back: the
-    # layer carries on from where it was, and the clock isn't touched.
-    def _motion(self):
-        return tuple(float(L["spin"]) for L in self.data["layers"])
+    # blend.layer_turn: angle + phase + spin * t (+ a following spiral's lag while its spin
+    # eases), with t the running clock, unwrapped (it only wraps at the loop length for the
+    # scrub bar and renders, where the picture repeats anyway). A new spin (or curl, or
+    # pattern, which can start or end the easing) would move the layer at once, so phase
+    # takes that back: the layer carries on from where it was, and the clock isn't touched.
+    # A new angle is meant to move it, so it isn't folded.
+    def _motion(self, t):
+        return [layer_turn(L, t) - float(L.get("angle", 0)) for L in self.data["layers"]]
 
-    def _fold(self, spins_before, t):
-        for L, old in zip(self.data["layers"], spins_before):
-            new = float(L["spin"])
-            if new != old:
-                L["phase"] = round((float(L.get("phase", 0.0)) + (old - new) * t + 180.0) % 360.0 - 180.0, 4)
+    def _fold(self, before, t):
+        for L, old in zip(self.data["layers"], before):
+            jump = layer_turn(L, t) - float(L.get("angle", 0)) - old
+            if abs(jump) > 1e-9:
+                L["phase"] = round((float(L.get("phase", 0.0)) - jump + 180.0) % 360.0 - 180.0, 4)
 
     # Spiral curl (blend.bend_at): when the bend a layer settles at changes, it moves on from
     # where it is now, so a reversal winds the arms round instead of flipping them; a second

@@ -110,16 +110,15 @@ FFMPEG = _find_ffmpeg()
 # ---------------------------------------------------------------- patterns ---
 # Every pattern is centred on the image centre and defined so that it maps onto
 # itself under rotation by `sym` degrees (0 = any angle, i.e. fully circular).
-# "count" patterns have sym = 360 / count. "curl": the spirals, whose arms the layer's
-# curl bends (blend.CURLS).
+# "count" patterns have sym = 360 / count.
 PATTERNS = {
     "lines":              {"label": "Parallel lines",         "sym": 180},
     "wavy_lines":         {"label": "Wavy lines",             "sym": 180},
     "circles":            {"label": "Concentric circles",     "sym": 0},
     "zone_plate":         {"label": "Zone plate",             "sym": 0},
     "radial":             {"label": "Radial lines",           "count": 36},
-    "spiral":             {"label": "Spiral",                 "count": 1, "curl": True},
-    "log_spiral":         {"label": "Log spiral",             "count": 5, "curl": True},
+    "spiral":             {"label": "Spiral",                 "count": 1},
+    "log_spiral":         {"label": "Log spiral",             "count": 5},
     "polar_grid":         {"label": "Polar grid",             "count": 24},
     "square_grid":        {"label": "Square grid",            "sym": 90},
     "triangle_grid":      {"label": "Triangle grid",          "sym": 60},
@@ -472,7 +471,7 @@ def start_render(params):
 
 
 # ------------------------------------------------- shared state, OSC, updates ---
-from blend import CURL_LABELS, CURL_SECONDS, MODE_LABELS, bend_at, blend_np, fragment_shader
+from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, bend_at, blend_np, fragment_shader
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback
@@ -565,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                                "platform": sys.platform, "mode_labels": MODE_LABELS, "app_dir": HERE,
                                "round_to": ROUND_TO, "codec_names": CODEC_NAMES,
                                "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR,
-                               "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS})
+                               "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS, "curled": CURLED})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":

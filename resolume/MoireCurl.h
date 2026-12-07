@@ -4,6 +4,7 @@
 #pragma once
 #include <FFGLSDK.h>
 #include <algorithm>
+#include <cmath>
 
 // Same order as blend.CURLS, so OSC sends the same index to the app and the plugins.
 static const std::vector< ffglqs::ParamOption::Option > kCurls = {
@@ -12,6 +13,8 @@ static const std::vector< ffglqs::ParamOption::Option > kCurls = {
 
 // Following the spin, the arms trail behind the turn; when it reverses they ease through
 // straight to the other side over kCurlSeconds, and a stopped spiral keeps the last way.
+// The spin eases with them (Speed): the spiral slows, stops as the arms straighten and
+// comes back the other way (blend.spin_lag).
 struct Curl
 {
 	static constexpr double kCurlSeconds = 5.0;   // a whole reversal, -1 to 1 (blend.CURL_SECONDS)
@@ -31,5 +34,15 @@ struct Curl
 		double step = 2.0 * dt / kCurlSeconds;
 		bend = bend < to ? std::min( to, bend + step ) : std::max( to, bend - step );
 		return bend;
+	}
+
+	// The spin to turn at now: eased while a following spiral winds round, else spin itself.
+	double Speed( float curl, float pattern, double spin ) const
+	{
+		int p = (int)( pattern + 0.5f );
+		bool spiral = p == 5 || p == 6;   // blend.CURLED: Spiral, Log spiral
+		if( (int)( curl + 0.5f ) != 0 || !spiral )
+			return spin;
+		return spin - std::abs( spin ) * ( bend - to );
 	}
 };

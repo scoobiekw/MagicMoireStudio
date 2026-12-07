@@ -269,12 +269,14 @@ function buildLayer(L, idx, host) {
   const curlRow = box.querySelector("[data-curl]");
   const showCount = () => {
     countRow.style.display = "count" in PATTERNS[L.kind] ? "" : "none";
-    curlRow.style.display = PATTERNS[L.kind].curl ? "" : "none";
+    curlRow.style.display = CFG.curled.includes(L.kind) ? "" : "none";
   };
 
   const set = (k, v) => {
-    if (!applying && k === "spin") L.phase = foldSpin(L, v);
-    if (!applying && (k === "spin" || k === "curl")) bendCurl(L, k, v);
+    // a spin, curl or pattern change carries the turn on from where it is (StateStore._fold)
+    const folds = !applying && (k === "spin" || k === "curl" || k === "kind");
+    const now = folds ? clock() : 0, before = folds ? layerTurn(L, now) - L.angle : 0;
+    if (folds && k !== "kind") bendCurl(L, k, v);
     if (k === "kind") {
       if (!PATTERNS[v]) return;
       L.kind = v;
@@ -287,6 +289,7 @@ function buildLayer(L, idx, host) {
       syncInputs(k);
       markChanged(k);
     }
+    if (folds) foldTurn(L, now, before);
     scheduleLoop();
     pushState();
   };
@@ -416,8 +419,8 @@ function applyRemote(s, adoptTime) {
   } finally { applying = false; }
 }
 
-// Spin changes never jump: a layer turns by angle + phase + spin * t (t the running clock,
-// unwrapped), so a new spin takes back (new - old) * t in phase (as StateStore._fold does).
+// Spin changes never jump: a layer turns by layerTurn (t the running clock, unwrapped), so a
+// change takes back its jump in phase (as StateStore._fold does).
 function adoptPhases(s) {
   s.layers.forEach((rl, i) => {
     const L = layers[i];
@@ -445,7 +448,22 @@ function bendCurl(L, k, v) {
   const to = curlTarget({ ...L, [k]: v }, was);
   if (to !== was) Object.assign(L, { bend, bend_t: now, bend_to: to });
 }
-function foldSpin(L, spin) { return ((((L.phase || 0) + (L.spin - spin) * clock() + 180) % 360) + 360) % 360 - 180; }
+// The spin eases with the curl (blend.spin_lag): a following spiral slows, stops as its arms
+// straighten and comes back the other way.
+function spinLag(L, t) {
+  if (L.bend == null || (L.curl || "spin") !== "spin" || !CFG.curled.includes(L.kind)) return 0;
+  const d = L.bend - (L.bend_to ?? curlTarget(L));
+  if (d === 0) return 0;
+  const k = 2 / CFG.curl_seconds, end = Math.abs(d) / k;
+  const u = Math.min(end, Math.max(0, t - (L.bend_t || 0)));
+  const gone = x => d * x - Math.sign(d) * k * x * x / 2;
+  return Math.abs(L.spin) * (gone(end) - gone(u));
+}
+function layerTurn(L, t) { return L.angle + (L.phase || 0) + L.spin * t + spinLag(L, t); }
+function foldTurn(L, now, before) {
+  const jump = layerTurn(L, now) - L.angle - before;
+  if (Math.abs(jump) > 1e-9) L.phase = ((((L.phase || 0) - jump + 180) % 360) + 360) % 360 - 180;
+}
 
 async function listen() {
   let v = -1, timeV = -1;
@@ -457,7 +475,7 @@ async function listen() {
         if (fromOther || v === -1) applyRemote(j.state, (fromOther && j.time_v > timeV) || v === -1);
         // Our own change: the server folded the spin a moment after we did (pushes wait 40 ms);
         // take its phase, as the live output does, unless a newer spin is still on its way.
-        else if (j.state.layers.every((rl, i) => !layers[i] || (rl.spin === layers[i].spin && rl.curl === layers[i].curl))) adoptPhases(j.state);
+        else if (j.state.layers.every((rl, i) => !layers[i] || (rl.spin === layers[i].spin && rl.curl === layers[i].curl && rl.kind === layers[i].kind))) adoptPhases(j.state);
         v = j.v; timeV = j.time_v;
       }
     } catch (e) { await sleep(1500); }
@@ -518,7 +536,7 @@ function draw() {
         gl.uniform1f(U["zoom" + sfx], L.zoom ?? 1);
         gl.uniform1f(U["bend" + sfx], bendAt(L, t));
         gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
-        gl.uniform1f(U["ang" + sfx], ((L.angle + (L.phase || 0) + L.spin * t) % 360) * Math.PI / 180);
+        gl.uniform1f(U["ang" + sfx], (layerTurn(L, t) % 360) * Math.PI / 180);
         gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));
       };
       setLayer(A, "A");

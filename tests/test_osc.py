@@ -9,7 +9,7 @@ import pytest  # noqa: E402
 from app_state import StateStore  # noqa: E402
 from osc_control import OscControl  # noqa: E402
 from presets import PresetStore  # noqa: E402
-from blend import bend_at  # noqa: E402
+from blend import bend_at, layer_turn  # noqa: E402
 
 PATTERNS = {"radial": {"count": 36}, "spiral": {"count": 1}, "circles": {}}
 
@@ -127,3 +127,38 @@ def test_curl_by_index_and_zoom_by_norm(osc):
 
     b = osc.state()["layers"][1]
     assert (b["curl"], b["zoom"]) == ("cw", 10.0)
+
+
+# The spin eases with the curl (#11, as LiquidTurntable's spiral follow): on a reversal a
+# following spiral slows, stops half way through and comes back the other way.
+def turn_rate(L, t):
+    """Degrees per second the players turn the layer at time t."""
+    return (layer_turn(L, t + 0.005) - layer_turn(L, t - 0.005)) / 0.01
+
+
+def test_reversed_spiral_slows_stops_and_comes_back_the_other_way(osc):
+    spiral_at(osc, 10.0)
+    before, now = osc.state()["layers"][0], osc.state()["t"]
+    osc.handle("/moire/a/spin", [-10.0])
+
+    L, now = osc.state()["layers"][0], osc.state()["t"]
+    assert layer_turn(L, now) == pytest.approx(layer_turn(before, now), abs=0.05)   # no jump
+    assert turn_rate(L, now + 0.01) == pytest.approx(10.0, abs=0.1)     # still turning clockwise
+    assert turn_rate(L, now + 2.5) == pytest.approx(0.0, abs=0.1)       # stopped, arms straight
+    assert turn_rate(L, now + 6.0) == pytest.approx(-10.0)              # the new way round
+
+
+def test_reversed_radial_lines_turn_back_at_once(osc):
+    osc.handle("/moire/a/pattern", ["radial"])
+    osc.handle("/moire/a/spin", [10.0])
+    osc.handle("/moire/a/spin", [-10.0])
+
+    assert turn_rate(osc.state()["layers"][0], osc.state()["t"] + 0.01) == pytest.approx(-10.0)
+
+
+def test_a_spiral_with_a_fixed_curl_turns_back_at_once(osc):
+    spiral_at(osc, 10.0)
+    osc.handle("/moire/a/curl", ["cw"])
+    osc.handle("/moire/a/spin", [-10.0])
+
+    assert turn_rate(osc.state()["layers"][0], osc.state()["t"] + 0.01) == pytest.approx(-10.0)

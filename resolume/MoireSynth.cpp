@@ -189,7 +189,8 @@ public:
 			// angle eases the short way round (a wrap from 180 to -180 is no change)
 			double gap = std::remainder( c->angle->GetValue() - c->turned.value, 360.0 );
 			c->turned.Step( c->turned.value + gap, k );
-			c->spun.Step( c->spin->GetValue(), glide, units, 360.0 );
+			// a following spiral's reversal eases its spin too (Curl::Speed), before the glide
+			c->spun.Step( c->bend.Speed( c->curl->GetValue(), pattern, c->spin->GetValue() ), glide, units, 360.0 );
 			c->flowed.Step( c->drift->GetValue(), glide, units, 1.0 );
 			Send( p + "_turn", ( c->turned.value + c->spun.position ) * kPi / 180.0 );
 			Send( p + "_flow", c->flowed.position );
