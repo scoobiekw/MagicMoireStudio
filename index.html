@@ -10,9 +10,13 @@
   body { margin:0 auto; padding:16px; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, Segoe UI, sans-serif; }
   [hidden] { display:none !important; }
   /* Panes: foldable and draggable, as LiquidTurntable's live page and LEDitor (web_box.h). */
-  #boxes { display:flex; gap:16px; align-items:flex-start; }
+  #boxes { display:flex; align-items:flex-start; }
   #boxes > .bcol { flex:1 1 0; min-width:0; min-height:4rem; }
-  #boxes > .bcol:nth-child(2):nth-last-child(2) { flex-grow:1.5; }   /* the middle of three: the preview's */
+  /* the gap between two columns: drag it to share their width */
+  .gutter { flex:0 0 16px; align-self:stretch; position:relative; cursor:col-resize; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .gutter::after { content:""; position:absolute; left:7px; top:0; bottom:16px; width:2px; border-radius:1px; }
+  .gutter:hover::after, .gutter.drag::after { background:var(--accent); }
+  @media (pointer:coarse) { .gutter { flex-basis:24px; } .gutter::after { left:11px; } }
   /* Menu bar: Settings | Outputs | Help open what isn't played live, over the page. */
   .menubar { position:sticky; top:0; z-index:20; display:flex; gap:4px; align-items:center; margin:-16px -16px 16px;
              padding:6px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
@@ -460,15 +464,21 @@ function collectState(sync) {
   if (sync) { s.t = clock(); s.playing = playing; }
   return s;
 }
-let pushTimer;
+// A change goes at once, so the server folds a spin change at (nearly) the instant the page did,
+// step by step as a slider is dragged, and the preview doesn't snap when it takes the server's
+// phase. One push at a time keeps them in order; changes made meanwhile go together after it.
+let pushing = false, pushNext = null;   // pushNext: null, or whether the next push syncs the clock
 function pushState(sync = false) {
   if (applying) return;
-  clearTimeout(pushTimer);
-  const send = () => fetch("/api/state", { method: "POST", body: JSON.stringify({ client: CLIENT, sync, state: collectState(sync) }) })
+  if (pushing) { pushNext = pushNext || sync; return; }
+  pushing = true;
+  fetch("/api/state", { method: "POST", body: JSON.stringify({ client: CLIENT, sync, state: collectState(sync) }) })
     .then(r => r.json()).then(j => {
       if (j.error) { $("spoutInfo").textContent = j.error; $("spoutOn").checked = false; }
-    }).catch(() => {});
-  if (sync) send(); else pushTimer = setTimeout(send, 40);
+    }).catch(() => {}).finally(() => {
+      pushing = false;
+      if (pushNext !== null) { const next = pushNext; pushNext = null; pushState(next); }
+    });
 }
 
 function applyRemote(s, adoptTime) {
@@ -559,7 +569,7 @@ async function listen() {
       if (j.v !== v || v === -1) {
         const fromOther = j.source !== CLIENT;
         if (fromOther || v === -1) applyRemote(j.state, (fromOther && j.time_v > timeV) || v === -1);
-        // Our own change: the server folded the spin a moment after we did (pushes wait 40 ms);
+        // Our own change: the server folded the spin a moment after we did (as the push travelled);
         // take its phase, as the live output does, unless a newer spin is still on its way.
         else if (j.state.layers.every((rl, i) => !layers[i] || (rl.spin === layers[i].spin && rl.curl === layers[i].curl && rl.kind === layers[i].kind))) adoptPhases(j.state);
         v = j.v; timeV = j.time_v;
@@ -873,7 +883,7 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
 // shows and hides the pane's .boxBody.
 //   fold(pill, body, key, open)  the pill shows and hides body; open is the default, and
 //                                localStorage[key] keeps the choice.
-//   boxes(key, start)            lays the panes out in as many columns as the window has room for
+//   boxes(key, start, wide)      lays the panes out in as many columns as the window has room for
 //                                (1 to 3, at least W px each, filling the width), and lets them be
 //                                dragged by their grips to any place
 //                                in any column. Pointer events, so a finger works as well as a
@@ -883,6 +893,9 @@ $("updSave").onclick = () => saveSettings({ update_source: $("updSource").value,
 //   box,box|box|box,box (columns left to right, panes top to bottom). A column count with nothing
 //   kept yet starts from start[N], the same form. A pane the arrangement doesn't name (added since)
 //   goes after the pane it follows in the one-column order (first if it is first).
+//   The gutter between two columns drags to share their width (a double-click evens them out
+//   again). Each column count keeps its widths too, under key+"w"+N as 1,1.5,1 (their shares of
+//   the width), starting from wide[N] (else even).
 //   iPadOS Safari starts its own text selection (or a scroll) on a touch before the page sees it,
 //   and a pointer event's preventDefault doesn't stop that: the grip's touchstart is cancelled too
 //   (a listener that isn't passive), the grip has no press-and-hold menu, and while a pane is
@@ -896,9 +909,9 @@ function fold(pill, body, key, open) {
   set(open);
   pill.addEventListener("click", () => set(!open));
 }
-function boxes(key, start) {
-  const BX = $("boxes"), all = [...BX.children], W = 360, G = 16;
-  let N = 0, drag = null;
+function boxes(key, start, wide) {
+  const BX = $("boxes"), all = [...BX.children], W = 360, G = 16, MIN = 240;
+  let N = 0, drag = null, size = null;
   const nm = f => f.dataset.box;
   const get = k => all.find(f => nm(f) === k) || null;
   const kept = n => {
@@ -932,16 +945,31 @@ function boxes(key, start) {
     });
     return c;
   }
-  const cols = () => [...BX.children];
+  const cols = () => [...BX.querySelectorAll(":scope > .bcol")];
+  const widthKey = n => key + "w" + n;
+  function widths(n) {
+    const ok = w => w && w.length === n && w.every(x => x > 0);
+    let w = null;
+    try { w = (localStorage.getItem(widthKey(n)) || "").split(",").map(Number); } catch (e) { /* private mode */ }
+    if (!ok(w)) w = (wide[n] || "").split(",").map(Number);
+    return ok(w) ? w : Array(n).fill(1);
+  }
   function apply(c) {
     BX.textContent = "";
-    for (const col of c) {
+    const w = widths(c.length);
+    c.forEach((col, i) => {
+      if (i) { const g = document.createElement("div"); g.className = "gutter"; g.title = "Drag to change the columns' widths (double-click to even them out)"; BX.appendChild(g); }
       const d = document.createElement("div");
       d.className = "bcol";
+      d.style.flexGrow = w[i];
       col.forEach(f => d.appendChild(f));
       BX.appendChild(d);
-    }
+    });
   }
+  const keepWidths = () => {
+    try { localStorage.setItem(widthKey(N), cols().map(c => +parseFloat(c.style.flexGrow).toFixed(3)).join()); }
+    catch (e) { /* private mode */ }
+  };
   function fit() {
     const pad = 32, n = Math.max(1, Math.min(3, Math.floor((window.innerWidth - pad + G) / (W + G))));
     if (n === N) return;
@@ -949,7 +977,39 @@ function boxes(key, start) {
     apply(layout(n));
   }
   fit();
-  window.addEventListener("resize", () => { if (!drag) requestAnimationFrame(fit); });
+  window.addEventListener("resize", () => { if (!drag && !size) requestAnimationFrame(fit); });
+
+  // Gutters: the columns either side share their width as it's dragged, each at least MIN px.
+  BX.addEventListener("pointerdown", e => {
+    if (!e.target.classList.contains("gutter")) return;
+    e.preventDefault();
+    const a = e.target.previousElementSibling, b = e.target.nextElementSibling;
+    size = { g: e.target, a, b, id: e.pointerId, x: e.clientX, wa: a.offsetWidth, wb: b.offsetWidth,
+             grow: parseFloat(a.style.flexGrow) + parseFloat(b.style.flexGrow) };
+    e.target.classList.add("drag");
+    document.body.classList.add("bxdrag");
+    try { e.target.setPointerCapture(e.pointerId); } catch (x) { /* pointer already gone */ }
+  });
+  BX.addEventListener("pointermove", e => {
+    if (!size || e.pointerId !== size.id) return;
+    const { a, b, wa, wb, grow } = size, both = wa + wb;
+    const na = Math.min(both - MIN, Math.max(MIN, wa + e.clientX - size.x));
+    a.style.flexGrow = grow * na / both;
+    b.style.flexGrow = grow * (both - na) / both;
+  });
+  function sized() {
+    if (!size) return;
+    size.g.classList.remove("drag");
+    document.body.classList.remove("bxdrag");
+    size = null;
+    keepWidths();
+  }
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) BX.addEventListener(t, sized);
+  BX.addEventListener("dblclick", e => {
+    if (!e.target.classList.contains("gutter")) return;
+    try { localStorage.removeItem(widthKey(N)); } catch (x) { /* private mode */ }
+    cols().forEach((c, i) => { c.style.flexGrow = widths(N)[i]; });
+  });
 
   const mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
   // Put the dragged pane where the pointer is: in the nearest column, before the first pane whose
@@ -999,14 +1059,15 @@ function boxes(key, start) {
     fit();   // the window may have been resized mid-drag
   }
   for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) BX.addEventListener(t, drop);
-  BX.addEventListener("touchstart", e => { if (e.target.closest?.(".grip")) e.preventDefault(); }, { passive: false });
+  BX.addEventListener("touchstart", e => { if (e.target.closest?.(".grip, .gutter")) e.preventDefault(); }, { passive: false });
 }
 function panes() {
   document.querySelectorAll("#boxes fieldset[data-box]").forEach(f =>
     fold(f.querySelector("legend .fold"), f.querySelector(".boxBody"), "mmsFold-" + f.dataset.box, true));
   // The performance view: the layers either side of the preview, its blend and the presets.
   boxes("mmsLayout", { 1: "preview,layerA,layerB,blend,presets", 2: "layerA,layerB|preview,blend,presets",
-                       3: "layerA|preview,blend,presets|layerB" });
+                       3: "layerA|preview,blend,presets|layerB" },
+        { 3: "1,1.5,1" });   // the preview's column is wider
 }
 
 // ---------------------------------------------------------------- menus
