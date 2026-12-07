@@ -40,9 +40,11 @@ public:
 		SetFragmentShader( kMoirePatternFrag );
 		pattern = ParamOption::Create( "Pattern", kPatterns, kRadial );
 		Add( pattern );
-		Add( ParamRange::Create( "Spacing", 84.0f, { 6.0f, 600.0f } ), "Spacing (px)" );
+		spacing = ParamRange::Create( "Spacing", 84.0f, { 6.0f, 600.0f } );
+		Add( spacing, "Spacing (px)" );
 		Add( ParamRange::Create( "Weight", 0.5f, { 0.05f, 0.95f } ), "Line weight" );
-		Add( ParamRange::CreateInteger( "Count", 36, { 1, 180 } ), "Count (rays/arms)" );
+		count = ParamRange::CreateInteger( "Count", 36, { 1, 180 } );
+		Add( count, "Count (rays/arms)" );
 		spin = ParamRange::Create( "Spin", 4.0f, { -90.0f, 90.0f } );
 		Add( spin, "Spin (deg/s)" );
 		angle = ParamRange::Create( "Angle", 0.0f, { -180.0f, 180.0f } );
@@ -63,7 +65,9 @@ public:
 	{
 		// the first frame's deltaTime is the time since the clip was loaded: cap it, as Moire Synth does
 		double dt = std::min( std::max( (double)deltaTime, 0.0 ), 0.1 );
-		shader.Set( "Bend", (float)bend.Step( curl->GetValue(), spin->GetValue(), dt ) );
+		double ref = (double)std::max( currentViewport.width, currentViewport.height );
+		double reach = Curl::Reach( curl->GetValue(), pattern->GetValue(), spacing->GetValue(), count->GetValue(), ref );
+		shader.Set( "Bend", (float)( bend.Step( curl->GetValue(), spin->GetValue(), dt ) * reach ) );
 		// Accumulate spin so changing its speed doesn't make the pattern jump (and a following
 		// spiral's reversal eases: Curl::Speed).
 		double speed = bend.Speed( curl->GetValue(), pattern->GetValue(), spin->GetValue() );
@@ -82,7 +86,7 @@ private:
 			SetParamDisplayName( index, displayName, false );
 	}
 
-	std::shared_ptr< ParamRange > spin, angle;
+	std::shared_ptr< ParamRange > spacing, count, spin, angle;
 	std::shared_ptr< ParamOption > pattern, curl;
 	Curl bend;
 	double spun = 0.0;

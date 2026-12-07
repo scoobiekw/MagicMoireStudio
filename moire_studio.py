@@ -168,7 +168,7 @@ def render_pattern(kind, size, period, duty, count, ref, zoom=1.0, bend=1.0):
     period: px per cycle.  ref: the output frame size at this scale (used by
     patterns whose shape depends on the frame, e.g. zone plate). zoom: the whole
     pattern scaled about its centre (2 = twice as big). bend: the spirals' curl,
-    -1..1 (blend.bend_at)."""
+    -1..1 (blend.curl_at)."""
     c = (size - 1) / 2
     y, x = np.mgrid[0:size, 0:size].astype(np.float32)
     x = (x - c) / zoom
@@ -288,7 +288,7 @@ def layer_canvas(L, width, height):
     # ref (the frame scale for zone plate etc.) is the long side, so a 1920x1080
     # frame matches the middle of a 1920x1920 one.
     a = pattern_u8(L["kind"], big, L["period"], L["duty"], L.get("count", 1), max(width, height),
-                   float(L.get("zoom", 1)), bend_at(L))
+                   float(L.get("zoom", 1)), curl_at(L, max(width, height)))
     return Image.fromarray(a, "L"), big, ox, oy
 
 
@@ -471,7 +471,7 @@ def start_render(params):
 
 
 # ------------------------------------------------- shared state, OSC, updates ---
-from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, bend_at, blend_np, fragment_shader
+from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, TRAIL_TURNS, blend_np, curl_at, fragment_shader
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback
@@ -564,7 +564,8 @@ class Handler(BaseHTTPRequestHandler):
                                "platform": sys.platform, "mode_labels": MODE_LABELS, "app_dir": HERE,
                                "round_to": ROUND_TO, "codec_names": CODEC_NAMES,
                                "render_dir": render_dir(), "default_render_dir": DEFAULT_RENDER_DIR,
-                               "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS, "curled": CURLED})
+                               "curls": CURL_LABELS, "curl_seconds": CURL_SECONDS, "curled": CURLED,
+                               "trail_turns": TRAIL_TURNS})
         if u.path == "/api/shader":
             return self._send(200, fragment_shader(webgl=True).encode(), "text/plain; charset=utf-8")
         if u.path == "/api/state":

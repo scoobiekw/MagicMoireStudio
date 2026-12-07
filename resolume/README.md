@@ -37,7 +37,7 @@ Moire Pattern used to be a source (up to 1.5.0-rc.1). It's a new plugin ID now, 
 | **Colour** | The line colour (white by default). |
 | **Blend (over the clip)** | How the pattern meets the picture under it, as in the app (the picture is layer A, the pattern layer B): **Alpha (over)**, **Add**, **Difference**, **Difference inverted**, **Mask: XOR** (holes where both), **Mask: intersect** (the pattern only where the picture is). On a transparent clip it's the pattern alone. |
 | **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
-| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn; when Spin changes sign the spiral slows, stops as its arms straighten and comes back the other way, over 5 s. *Clockwise* / *Counterclockwise* fix the curl as if turning that way. |
+| **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn, half a turn at the frame's edge (as the app does). When Spin changes sign, the spiral slows, stops as its arms straighten and comes back the other way, over 5 s on an S-curve. *Clockwise* / *Counterclockwise* fix the curl as if turning that way, with the pattern's full winding. |
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
 

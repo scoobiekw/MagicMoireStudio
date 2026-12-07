@@ -87,7 +87,8 @@ def test_offset_norm_spans_the_canvas_edge_to_edge(osc):
 
 
 # Spiral curl following the spin (#11): on a reversal the arms ease through straight to
-# trail the other way over blend.CURL_SECONDS (5 s), as players draw them on the running clock.
+# trail the other way over blend.CURL_SECONDS (5 s), on an S-curve so it has weight, as
+# players draw them on the running clock. bend_at is how far round that is, -1..1.
 def spiral_at(osc, spin):
     osc.handle("/moire/a/pattern", ["spiral"])
     osc.handle("/moire/a/spin", [spin])
@@ -99,6 +100,7 @@ def test_reversed_spin_winds_the_spiral_round_over_five_seconds(osc):
 
     L, now = osc.state()["layers"][0], osc.state()["t"]
     assert bend_at(L, now) == pytest.approx(-1.0, abs=0.01)       # still trailing the clockwise turn
+    assert bend_at(L, now + 1.0) == pytest.approx(-0.792, abs=0.01)  # smoothstep(0.2): slow to start
     assert bend_at(L, now + 2.5) == pytest.approx(0.0, abs=0.01)  # half way: straight
     assert bend_at(L, now + 5.0) == pytest.approx(1.0)            # trailing the new turn
     assert bend_at(L) == 1.0                                      # where renders draw it
@@ -146,6 +148,16 @@ def test_reversed_spiral_slows_stops_and_comes_back_the_other_way(osc):
     assert turn_rate(L, now + 0.01) == pytest.approx(10.0, abs=0.1)     # still turning clockwise
     assert turn_rate(L, now + 2.5) == pytest.approx(0.0, abs=0.1)       # stopped, arms straight
     assert turn_rate(L, now + 6.0) == pytest.approx(-10.0)              # the new way round
+
+
+def test_a_reversing_spiral_never_turns_faster_than_its_spin(osc):
+    spiral_at(osc, 10.0)
+    osc.handle("/moire/a/spin", [-10.0])
+
+    L, now = osc.state()["layers"][0], osc.state()["t"]
+    rates = [turn_rate(L, now + i / 10) for i in range(1, 60)]
+    assert max(abs(r) for r in rates) <= 10.01
+    assert all(b <= a + 1e-6 for a, b in zip(rates, rates[1:]))       # slowing all the way through
 
 
 def test_reversed_radial_lines_turn_back_at_once(osc):

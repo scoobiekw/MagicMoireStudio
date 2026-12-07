@@ -4,6 +4,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +15,8 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())   # importing the app reads settings
+import moire_studio  # noqa: E402
 from osc_control import parse_packet  # noqa: E402
 
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moire_studio.py")
@@ -258,12 +261,17 @@ def test_counterclockwise_curl_trails_a_counterclockwise_turn(app):
     assert frame[BELOW] < 64 and frame[ABOVE] > 192
 
 
-@pytest.mark.parametrize("spin, curl", [(10, "cw"), (-10, "ccw")])
-def test_follow_spin_curls_the_way_the_spiral_turns(app, spin, curl):
-    following = frame_with(app, {**SPIRAL, "curl": "spin", "spin": spin})
-    fixed = frame_with(app, {**SPIRAL, "curl": curl, "spin": spin})
+# Following the spin, the arms trail as LiquidTurntable's spiral's do: the frame's edge
+# lags half a turn behind the centre, the way the spin goes. On SPIRAL in a 400 px frame
+# the pattern's own winding is 5 turns to the edge (200 px / 40), so that's a tenth of it;
+# a pattern wound less than half a turn keeps its own. Stopped, it keeps the last way
+# (the default layer was turning clockwise).
+@pytest.mark.parametrize("spin, period, bend", [(10, 40, -0.1), (-10, 40, 0.1), (0, 40, -0.1), (10, 500, -1.0)])
+def test_following_spiral_trails_half_a_turn_behind_its_spin(app, spin, period, bend):
+    frame = frame_with(app, {**SPIRAL, "period": period, "curl": "spin", "spin": spin})
 
-    assert np.abs(following.astype(int) - fixed).max() == 0
+    want = moire_studio.render_pattern("spiral", 400, period, 0.3, 1, 400, bend=bend)[50:350]
+    assert np.abs(frame / 255.0 - (1 - want)).mean() < 0.01
 
 
 def test_look_preset_from_before_zoom_and_curl_recalls_at_their_defaults(app):

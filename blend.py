@@ -19,6 +19,7 @@ Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the
 layers overlap, then the result is composited source-over.
 """
+import math
 import os
 import re
 
@@ -40,20 +41,24 @@ BACKGROUNDS = {"transparent": None, "white": (1.0, 1.0, 1.0), "black": (0.0, 0.0
 # Spiral curl (#11): which way the spiral arms bend going out from the centre, as a bend
 # from -1 to 1 the spiral patterns multiply their radius term by. +1 bends them clockwise
 # going out, which trails them behind a counterclockwise turn; 0 is straight (radial).
-#   cw / ccw: curled as if turning that way, whatever the spin.
-#   spin: follows the spin, so the arms trail behind the turn. When the spin reverses the
-#   bend eases through straight to the other side over CURL_SECONDS (LiquidTurntable's
-#   kFollowMs), so the arms wind round instead of flipping, and the spin eases with them:
-#   the spiral slows, stops as the arms straighten, and comes back the other way
-#   (spin_lag). Stopped, they keep the last way.
+#   cw / ccw: the pattern's own winding, curled as if turning that way, whatever the spin.
+#   spin: the arms trail behind the turn as LiquidTurntable's spiral's do: the edge lags
+#   TRAIL_TURNS behind the centre (never more than the pattern's own winding; curl_at),
+#   and the way it lags follows the spin. On a reversal they ease through
+#   straight to the other side over CURL_SECONDS on an S-curve (bend_at: how far round,
+#   -1..1, LiquidTurntable's follow), and the spin eases with them: the spiral slows,
+#   stops as the arms straighten, and comes back the other way (spin_lag). The trail is
+#   small, so the outer arms never whirl round to catch up.
 CURLS = ["spin", "cw", "ccw"]
 CURLED = ("spiral", "log_spiral")     # the patterns the curl bends (moire_studio.PATTERNS keys)
 CURL_LABELS = {"spin": "Follow spin", "cw": "Clockwise", "ccw": "Counterclockwise"}
 CURL_SECONDS = 5.0      # a whole reversal, -1 to 1
+TRAIL_TURNS = 0.5       # following the spin, the frame's edge lags this far behind the centre
 
 
 def curl_target(L, last=1.0):
-    """The bend a layer settles at. last: the bend it had, kept when a following spiral stops."""
+    """Which way a layer's arms settle, -1 or 1. last: the way they were, kept when a following
+    spiral stops."""
     curl, spin = L.get("curl", "spin"), float(L.get("spin", 0))
     if curl == "cw" or (curl == "spin" and spin > 0):
         return -1.0
@@ -62,37 +67,62 @@ def curl_target(L, last=1.0):
     return last
 
 
+def _ease(x):
+    """smoothstep: 0 to 1 as x goes 0 to 1, starting and finishing slowly."""
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
 def bend_at(L, t=None):
-    """A layer's bend at time t on the running clock. Mid-change a layer carries bend (where
-    the change began), bend_t (when) and bend_to (where it is going); StateStore sets them.
-    t None: where it settles (renders, which repeat a loop, don't show a passing change)."""
+    """How far round a layer's arms are at time t on the running clock, -1..1 (curl_target's
+    sense). Mid-change a layer carries bend (where the change began), bend_t (when) and bend_to
+    (where it is going); StateStore sets them. t None: where it settles (renders, which repeat
+    a loop, don't show a passing change)."""
     to = float(L.get("bend_to", curl_target(L)))
     if t is None or "bend" not in L:
         return to
-    b, step = float(L["bend"]), max(0.0, t - float(L.get("bend_t", 0))) * 2.0 / CURL_SECONDS
-    return min(to, b + step) if b < to else max(to, b - step)
+    b = float(L["bend"])
+    if b == to:
+        return to
+    end = abs(to - b) * CURL_SECONDS / 2
+    return b + (to - b) * _ease((t - float(L.get("bend_t", 0))) / end)
+
+
+def curl_reach(L, ref):
+    """What bend_at's +-1 is as the pattern's radius term (the bend the patterns take). 1 (the
+    pattern's own winding) unless the arms follow the spin: then TRAIL_TURNS, as a share of
+    the winding the pattern has out to the frame's edge (ref: the frame's long side, in the units
+    of the layer's period)."""
+    kind = L.get("kind")
+    if L.get("curl", "spin") != "spin" or kind not in CURLED:
+        return 1.0
+    P, n, edge = float(L["period"]), max(1, round(float(L.get("count", 1)))), ref / 2.0
+    winding = (edge / P if kind == "spiral" else math.log(edge + 1) * ref / (8 * P)) / n
+    return min(1.0, TRAIL_TURNS / winding) if winding > 0 else 1.0
+
+
+def curl_at(L, ref, t=None):
+    """The bend a layer's pattern is drawn with at time t (None: settled), -1..1."""
+    return bend_at(L, t) * curl_reach(L, ref)
 
 
 def spin_lag(L, t=None):
     """Degrees a following spiral is behind angle + phase + spin * t at time t while its
     spin eases through a reversal; 0 once settled (and for renders, t None).
 
-    It turns at spin - |spin| * (bend - bend_to), the bend easing at k = 2 / CURL_SECONDS
-    a second: the old way at first, still when the arms are straight, the new way once
-    they've wound round. The lag is that turn's shortfall, from t to the end of the change."""
+    It turns at spin - |spin| * (bend - bend_to), bend easing on bend_at's S-curve: the old
+    way at first, still when the arms are straight, the new way once they've come round.
+    The lag is that turn's shortfall, from t to the end of the change."""
     if (t is None or "bend" not in L or L.get("curl", "spin") != "spin" or L.get("kind") not in CURLED):
         return 0.0
     d = float(L["bend"]) - bend_at(L)
     if d == 0:
         return 0.0
-    k = 2.0 / CURL_SECONDS
-    end = abs(d) / k
-    u = min(end, max(0.0, t - float(L.get("bend_t", 0))))
-
-    def gone(x):                        # integral of (bend - bend_to) over the first x seconds
-        return d * x - (k if d > 0 else -k) * x * x / 2
-
-    return abs(float(L.get("spin", 0))) * (gone(end) - gone(u))
+    end = abs(d) * CURL_SECONDS / 2
+    s = min(1.0, max(0.0, (t - float(L.get("bend_t", 0))) / end))
+    # bend - bend_to = d * (1 - smoothstep(s)); its integral from s to 1, in seconds
+    left = 0.5 - (s - s ** 3 + s ** 4 / 2)
+    return abs(float(L.get("spin", 0))) * d * end * left
 
 
 def layer_turn(L, t):
@@ -134,7 +164,7 @@ uniform float countA;
 uniform float countB;
 uniform float zoomA;     // the pattern scaled about its centre (2 = twice as big)
 uniform float zoomB;
-uniform float bendA;     // spiral curl, -1..1 (bend_at)
+uniform float bendA;     // spiral curl, -1..1 (curl_at)
 uniform float bendB;
 uniform float ref;       // the frame's long side, for patterns that depend on it (zone plate...)
 uniform vec2 offA;
@@ -199,7 +229,7 @@ def uniforms(state, layers, kinds, scale=1.0, t=None):
     for sfx, L in (("A", A), ("B", B)):
         shape.update({"kind" + sfx: kinds.index(L["kind"]), "period" + sfx: float(L["period"]) * scale,
                       "duty" + sfx: float(L["duty"]), "count" + sfx: float(L.get("count", 1)),
-                      "zoom" + sfx: float(L.get("zoom", 1)), "bend" + sfx: bend_at(L, t)})
+                      "zoom" + sfx: float(L.get("zoom", 1)), "bend" + sfx: curl_at(L, shape["ref"] / scale, t)})
     return {
         **shape,
         "mode": MODES.index(mode_name(state.get("mode", "alpha")) or "alpha"),

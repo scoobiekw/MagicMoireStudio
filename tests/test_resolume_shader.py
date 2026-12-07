@@ -101,7 +101,7 @@ def test_every_pattern_matches_the_app(gpu, kind):
 
 def test_rotation_and_offset_match_the_apps_png_frames(gpu):
     width, height = 320, 200
-    L = {"kind": "spiral", "period": 30.0, "duty": 0.4, "count": 3, "x": 48, "y": -30}
+    L = {"kind": "spiral", "period": 30.0, "duty": 0.4, "count": 3, "x": 48, "y": -30, "curl": "ccw"}  # Bend 1
     angle = 37.0
     img, big, ox, oy = moire_studio.layer_canvas(L, width, height)
     app = moire_studio.layer_frame(img, big, ox, oy, width, height, angle)

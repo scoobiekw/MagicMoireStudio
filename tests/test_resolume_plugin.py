@@ -208,9 +208,14 @@ def test_fixed_curl_bends_the_arms_that_way(host, curl, bend):
     assert np.abs(spiral_on_black(host, Curl=curl, Spin=-20) - spiral(bend)).mean() < 0.01
 
 
+# Following the spin the arms trail half a turn at the frame's edge, as the app's do: the
+# 3-arm spiral at 24 px has 128 / 72 = 1.78 turns of its own out to the edge of 256 x 256.
+TRAIL = 0.5 / (128 / 72)
+
+
 def test_follow_spin_starts_trailing_the_spin_without_winding_round(host):
     # the first frame knows the spin: a clockwise one is trailed at once (as the app opens)
-    assert np.abs(spiral_on_black(host, Spin=0.001) - spiral(-1.0)).mean() < 0.01
+    assert np.abs(spiral_on_black(host, Spin=0.001) - spiral(-TRAIL)).mean() < 0.01
 
 
 def turned_spiral(degrees, bend):
@@ -221,8 +226,9 @@ def turned_spiral(degrees, bend):
 
 
 def test_reversed_spin_eases_a_following_spiral_round(host):
-    # Spin 90 then -90: easing, the spiral first carries on clockwise, at 90 - 36u deg/s for
-    # u seconds, so half a second on it has turned 90u - 18u^2 = ~40 deg, not back 45.
+    # Spin 90 then -90: the arms come round on an S-curve over 5 s, f = -1 + 2 * smoothstep(u / 5),
+    # and the spiral turns at -90 f deg/s: at first it carries on clockwise, so half a second
+    # on it has turned 90 (u - 10 (s^3 - s^4 / 2)) = ~44 deg (s = u / 5), not back 45.
     spiral_on_black(host, Spin=90)
     host.set("Spin", -90)
     start = time.perf_counter()
@@ -230,6 +236,8 @@ def test_reversed_spin_eases_a_following_spiral_round(host):
         time.sleep(0.02)
         frame = host.draw(BLACK)[..., 0] / 255.0
     u = time.perf_counter() - start
-    eased, instant, bend = 90 * u - 18 * u * u, -90 * u, -1 + 0.4 * u    # the arms straighten either way
+    s = u / 5
+    eased, instant = 90 * (u - 10 * (s ** 3 - s ** 4 / 2)), -90 * u
+    bend = (-1 + 2 * s * s * (3 - 2 * s)) * TRAIL
     assert np.abs(frame - turned_spiral(eased, bend)).mean() < 0.05
     assert np.abs(frame - turned_spiral(instant, bend)).mean() > 0.2

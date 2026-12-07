@@ -93,8 +93,9 @@ def draw(gpu, width, height, a=None, b=None, mode="a", depth=0.0, style="solid",
 
 
 def app_layer(kind, period, duty, count, width, height, x=0, y=0, angle=0.0):
-    """The app's frame of one layer: x, y offsets in px, angle in degrees clockwise."""
-    L = {"kind": kind, "period": period, "duty": duty, "count": count, "x": x, "y": y}
+    """The app's frame of one layer: x, y offsets in px, angle in degrees clockwise. Spirals
+    curl counterclockwise, their own winding (the shader's default bend, 1)."""
+    L = {"kind": kind, "period": period, "duty": duty, "count": count, "x": x, "y": y, "curl": "ccw"}
     img, big, ox, oy = moire_studio.layer_canvas(L, width, height)
     return moire_studio.layer_frame(img, big, ox, oy, width, height, angle)
 

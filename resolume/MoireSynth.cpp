@@ -179,10 +179,13 @@ public:
 			Send( p + "_t", c->shape.Eased() );
 
 			// spacing eases in log space, so zooming feels even at any size
-			Send( p + "_size", std::exp( c->size.Step( std::log( c->spacing->GetValue() ), k ) ) );
+			double size = std::exp( c->size.Step( std::log( c->spacing->GetValue() ), k ) );
+			Send( p + "_size", size );
 			Send( p + "_line", c->line.Step( c->weight->GetValue(), k ) );
 			Send( p + "_scale", std::exp( c->zoomed.Step( std::log( c->zoom->GetValue() ), k ) ) );
-			Send( p + "_bend", c->bend.Step( c->curl->GetValue(), c->spin->GetValue(), dt ) );
+			double reach = Curl::Reach( c->curl->GetValue(), pattern, size, c->count->GetValue(),
+										(double)std::max( currentViewport.width, currentViewport.height ) );
+			Send( p + "_bend", c->bend.Step( c->curl->GetValue(), c->spin->GetValue(), dt ) * reach );
 			shader.Set( ( p + "_pos" ).c_str(), (float)c->x.Step( c->offsetX->GetValue(), k ),
 						(float)c->y.Step( c->offsetY->GetValue(), k ) );
 

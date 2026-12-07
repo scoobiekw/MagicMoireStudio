@@ -429,19 +429,27 @@ function adoptPhases(s) {
     for (const k of ["bend", "bend_t", "bend_to"]) { if (k in rl) L[k] = rl[k]; else delete L[k]; }
   });
 }
-// Spiral curl (blend.bend_at): following the spin, a reversal winds the arms round through
-// straight over CFG.curl_seconds. The page starts the change at once, as StateStore._curl does.
+// Spiral curl (blend.bend_at, curl_at): following the spin, the arms trail CFG.trail_turns at
+// the frame's edge, and a reversal winds them round through straight over CFG.curl_seconds
+// on an S-curve. The page starts the change at once, as StateStore._curl does.
 function curlTarget(L, last = 1) {
   const c = L.curl || "spin";
   if (c === "cw" || (c === "spin" && L.spin > 0)) return -1;
   if (c === "ccw" || (c === "spin" && L.spin < 0)) return 1;
   return last;
 }
+const ease = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 function bendAt(L, t) {
   const to = L.bend_to ?? curlTarget(L);
-  if (L.bend == null) return to;
-  const step = Math.max(0, t - (L.bend_t || 0)) * 2 / CFG.curl_seconds;
-  return L.bend < to ? Math.min(to, L.bend + step) : Math.max(to, L.bend - step);
+  if (L.bend == null || L.bend === to) return to;
+  const end = Math.abs(to - L.bend) * CFG.curl_seconds / 2;
+  return L.bend + (to - L.bend) * ease((t - (L.bend_t || 0)) / end);
+}
+function curlReach(L, ref) {
+  if ((L.curl || "spin") !== "spin" || !CFG.curled.includes(L.kind)) return 1;
+  const n = Math.max(1, Math.round(L.count || 1)), edge = ref / 2;
+  const winding = (L.kind === "spiral" ? edge / L.period : Math.log(edge + 1) * ref / (8 * L.period)) / n;
+  return winding > 0 ? Math.min(1, CFG.trail_turns / winding) : 1;
 }
 function bendCurl(L, k, v) {
   const now = clock(), bend = bendAt(L, now), was = L.bend_to ?? curlTarget(L);
@@ -454,10 +462,9 @@ function spinLag(L, t) {
   if (L.bend == null || (L.curl || "spin") !== "spin" || !CFG.curled.includes(L.kind)) return 0;
   const d = L.bend - (L.bend_to ?? curlTarget(L));
   if (d === 0) return 0;
-  const k = 2 / CFG.curl_seconds, end = Math.abs(d) / k;
-  const u = Math.min(end, Math.max(0, t - (L.bend_t || 0)));
-  const gone = x => d * x - Math.sign(d) * k * x * x / 2;
-  return Math.abs(L.spin) * (gone(end) - gone(u));
+  const end = Math.abs(d) * CFG.curl_seconds / 2;
+  const x = Math.min(1, Math.max(0, (t - (L.bend_t || 0)) / end));
+  return Math.abs(L.spin) * d * end * (0.5 - (x - x ** 3 + x ** 4 / 2));
 }
 function layerTurn(L, t) { return L.angle + (L.phase || 0) + L.spin * t + spinLag(L, t); }
 function foldTurn(L, now, before) {
@@ -534,7 +541,7 @@ function draw() {
         gl.uniform1f(U["duty" + sfx], L.duty);
         gl.uniform1f(U["count" + sfx], L.count);
         gl.uniform1f(U["zoom" + sfx], L.zoom ?? 1);
-        gl.uniform1f(U["bend" + sfx], bendAt(L, t));
+        gl.uniform1f(U["bend" + sfx], bendAt(L, t) * curlReach(L, PREVIEW / s));
         gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
         gl.uniform1f(U["ang" + sfx], (layerTurn(L, t) % 360) * Math.PI / 180);
         gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));
