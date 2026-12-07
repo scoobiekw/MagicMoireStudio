@@ -22,6 +22,44 @@ FetchContent_Declare(ffgl
 FetchContent_MakeAvailable(ffgl)
 set(FFGL ${ffgl_SOURCE_DIR})
 
+# The version both plugins report (MoireInfo.h): the app's APP_VERSION and the commit built,
+# "+modified" when resolume/ or app_state.py has uncommitted changes. Read when CMake
+# configures: a version bump re-runs it; a new commit needs `cmake -S resolume -B build/resolume`,
+# which tools/install_plugins.ps1 and CI always run.
+set(APP_STATE ${CMAKE_CURRENT_SOURCE_DIR}/../app_state.py)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${APP_STATE})
+file(STRINGS ${APP_STATE} VERSION_LINE REGEX "^APP_VERSION = \"[^\"]+\"")
+string(REGEX MATCH "\"([0-9]+)\\.([0-9]+)\\.[^\"]*\"" _ "${VERSION_LINE}")
+if(NOT CMAKE_MATCH_0)
+    message(FATAL_ERROR "No APP_VERSION = \"X.Y.Z\" line in ${APP_STATE}")
+endif()
+string(REPLACE "\"" "" MOIRE_VERSION "${CMAKE_MATCH_0}")
+set(MOIRE_VERSION_MAJOR ${CMAKE_MATCH_1})
+set(MOIRE_VERSION_MINOR ${CMAKE_MATCH_2})
+set(MOIRE_BUILD "unknown commit")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE HASH
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE GIT_FAILED)
+    if(NOT GIT_FAILED)
+        execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain -- . ../app_state.py
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE DIRTY ERROR_QUIET)
+        set(MOIRE_BUILD ${HASH})
+        if(DIRTY)
+            set(MOIRE_BUILD "${HASH}+modified")
+        endif()
+    endif()
+endif()
+message(STATUS "Moire plugins: Magic Moire Studio ${MOIRE_VERSION} (${MOIRE_BUILD})")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/MoireVersion.h @ONLY CONTENT
+"#pragma once
+#define MOIRE_VERSION \"@MOIRE_VERSION@\"
+#define MOIRE_BUILD \"@MOIRE_BUILD@\"
+#define MOIRE_VERSION_MAJOR @MOIRE_VERSION_MAJOR@
+#define MOIRE_VERSION_MINOR @MOIRE_VERSION_MINOR@
+")
+
 # One plugin per module: MoireField.glsl + <name>.frag embedded as a C++ string
 # (k<name>Frag in <name>Frag.h, re-made when either changes), <name>.cpp, the FFGL SDK.
 function(moire_plugin name bundle_id)

@@ -112,6 +112,8 @@ cmake --build build/resolume --config Release
 
 Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. macOS: `build/resolume/MoirePattern.bundle` and `MoireSynth.bundle`.
 
+On Windows, `tools/install_plugins.ps1` builds them and installs them into every Resolume Arena / Avenue Extra Effects folder, backing up the old ones under `Moire plugins backup`. `-Check` only reports whether the installed plugins are the built ones (exit 1 if not). Each plugin carries its version, `Magic Moire Studio <version> (<commit>)`: the app's `APP_VERSION` and the commit built, `+modified` for uncommitted changes.
+
 ## Files
 
 | File | What it is |
@@ -120,6 +122,7 @@ Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. 
 | `MoirePattern.frag`, `MoirePattern.cpp` | Moire Pattern (effect): one field drawn and blended over the clip; parameters, Spin turned into a rotation each frame |
 | `MoireSynth.frag`, `MoireSynth.cpp` | Moire Synth: the mixes, palettes and morphs; parameters, and what's on screen each frame (rates, morphs, smoothing, beat clock) |
 | `CMakeLists.txt` | Build; embeds `MoireField.glsl` + each `.frag` into its plugin (the FFGL quickstart adds the uniforms) |
+| `MoireInfo.h` | The plugins' version and about text, from `APP_VERSION` and the commit (CMake writes `MoireVersion.h`) |
 | `MoirePattern.def`, `Info.plist.in` | Windows export list, macOS bundle info (used by both) |
 
 Tests: `tests/test_resolume_shader.py` and `tests/test_resolume_synth_shader.py` compare the shaders with the app's renderer for every pattern and check the mixes against their definitions and the physics of moiré; `tests/test_resolume_plugin.py` and `tests/test_resolume_synth_plugin.py` load the built plugins the way Resolume does: parameter names and groups, frames, and rates driven by a beat clock. They need a GPU, so they skip on CI.

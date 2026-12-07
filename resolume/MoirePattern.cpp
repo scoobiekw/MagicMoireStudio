@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include "MoireCurl.h"
+#include "MoireInfo.h"
 #include "MoirePatternFrag.h"
 
 using namespace ffglqs;
@@ -96,7 +97,7 @@ private:
 
 // A new ID: it was a source ("MMSP") up to 1.5.0-rc.1, and Resolume can't load a saved
 // source as an effect.
-static PluginInstance plugin = Effect::CreatePlugin< MoirePattern >( {
-	"MMPE",         // unique 4-character plugin ID
-	"Moire Pattern" // name shown in Resolume's Effects list (max 16 characters)
-} );
+static PluginInstance plugin = Effect::CreatePlugin< MoirePattern >( MoireInfo(
+	"MMPE",          // unique 4-character plugin ID
+	"Moire Pattern", // name shown in Resolume's Effects list (max 16 characters)
+	"One Magic Moire Studio pattern layer, drawn over the clip" ) );

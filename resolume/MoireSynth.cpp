@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include "MoireCurl.h"
+#include "MoireInfo.h"
 #include "MoireSynthFrag.h"
 
 using namespace ffglqs;
@@ -325,7 +326,7 @@ private:
 	bool hostClock = false;
 };
 
-static PluginInstance plugin = Source::CreatePlugin< MoireSynth >( {
-	"MMSS",       // unique 4-character plugin ID
-	"Moire Synth" // name shown in Resolume's Sources list (max 16 characters)
-} );
+static PluginInstance plugin = Source::CreatePlugin< MoireSynth >( MoireInfo(
+	"MMSS",        // unique 4-character plugin ID
+	"Moire Synth", // name shown in Resolume's Sources list (max 16 characters)
+	"Two Magic Moire Studio patterns interfering" ) );
