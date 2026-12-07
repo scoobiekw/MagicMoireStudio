@@ -1,5 +1,7 @@
 """Resolume plugin seam: the built MoirePattern plugin, driven through its FFGL entry
-point (plugMain) the way Resolume does, must draw what the app draws.
+point (plugMain) the way Resolume does, must draw what the app draws. It's an effect:
+it draws its pattern over the clip's picture, blended as the app blends layer B over A,
+so effects stacked on one clip are the app's layers.
 
 Needs the built plugin (cmake --build build/resolume --config Release, or set
 MOIRE_FFGL_PLUGIN) and an OpenGL 4.1 context, so it skips on CI."""
@@ -19,6 +21,7 @@ sys.path.insert(0, ROOT)
 os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())
 
 moderngl = pytest.importorskip("moderngl")
+import blend  # noqa: E402
 import moire_studio  # noqa: E402
 
 PLUGIN = os.environ.get("MOIRE_FFGL_PLUGIN") or os.path.join(ROOT, "build", "resolume", "Release", "MoirePattern.dll")
@@ -27,13 +30,13 @@ FF_GET_NUM_PARAMETERS, FF_GET_PARAMETER_NAME, FF_SET_PARAMETER = 4, 5, 8
 FF_SET_BEATINFO, FF_GET_PARAM_GROUP = 38, 50
 FF_PROCESS_OPENGL, FF_INSTANTIATE_GL, FF_DEINSTANTIATE_GL = 17, 18, 19
 PARAM = {"Pattern": 0, "Spacing": 1, "Weight": 2, "Count": 3, "Spin": 4, "Angle": 5,
-         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Background": 11,
-         "Zoom": 12, "Curl": 13}     # added later go last, so saved compositions keep their indices
+         "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Blend": 11,
+         "Zoom": 12, "Curl": 13}
 FOLLOW_SPIN, CLOCKWISE, COUNTERCLOCKWISE = 0, 1, 2
 
 
 class Host:
-    """The few FFGL host calls Resolume makes to draw a source."""
+    """The few FFGL host calls Resolume makes to draw a source or an effect."""
 
     def __init__(self, path, width, height, params=PARAM):
         self.params = params
@@ -76,16 +79,28 @@ class Host:
         buf = ctypes.create_string_buffer(struct.pack("<ff", bpm, bar_phase))
         assert self.result(FF_SET_BEATINFO, ctypes.addressof(buf), self.instance) == 0
 
-    def draw(self):
-        """One frame, as uint8 RGBA, top row first."""
+    def draw(self, picture=None):
+        """One frame, as uint8 RGBA, top row first. picture: an effect's input (uint8 RGBA,
+        top row first), as Resolume passes the clip's frame."""
+        tex = keep = None
+        if picture is None:
+            gl = struct.pack("<I4xQI4x", 0, 0, self.fbo.glo)       # no inputs, null array, host FBO
+        else:
+            tex = self.ctx.texture((self.width, self.height), 4, np.ascontiguousarray(picture[::-1]).tobytes())
+            # FFGLTextureStruct: width, height, hardware width, hardware height, GL handle
+            keep = ctypes.create_string_buffer(struct.pack("<5I", self.width, self.height, self.width,
+                                                           self.height, tex.glo))
+            inputs = (ctypes.c_void_p * 1)(ctypes.addressof(keep))
+            gl = struct.pack("<I4xQI4x", 1, ctypes.addressof(inputs), self.fbo.glo)
         self.fbo.use()
         self.fbo.clear()
-        gl = struct.pack("<I4xQI4x", 0, 0, self.fbo.glo)           # no inputs, null array, host FBO
         buf = ctypes.create_string_buffer(gl)
         assert self.result(FF_PROCESS_OPENGL, ctypes.addressof(buf), self.instance) == 0
         self.ctx.finish()
         rgba = np.frombuffer(self.fbo.read(components=4), np.uint8).reshape(self.height, self.width, 4)
-        return rgba[::-1]
+        if tex:
+            tex.release()
+        return rgba[::-1].copy()
 
     def close(self):
         self.main(FF_DEINSTANTIATE_GL, None, self.instance)
@@ -105,33 +120,78 @@ def host():
     h.close()
 
 
-def test_plugin_describes_itself_as_a_moire_pattern_source(host):
-    info = ctypes.string_at(host.call(FF_GET_INFO), 32)
-    assert info[8:12] == b"MMSP"
-    assert info[12:28].rstrip(b"\0") == b"Moire Pattern"
-    assert struct.unpack_from("<I", info, 28)[0] == 1           # FF_SOURCE
-    assert host.result(FF_GET_NUM_PARAMETERS) == len(PARAM)
+def picture(rgba):
+    """A whole frame of one colour, uint8 RGBA (0..1 floats in)."""
+    return np.tile(np.round(np.asarray(rgba) * 255).astype(np.uint8), (256, 256, 1))
 
 
-def test_plugin_draws_the_apps_pattern(host):
+BLACK, CLEAR = picture((0, 0, 0, 1)), picture((0, 0, 0, 0))
+
+
+def pattern(host, **params):
+    """Sets the plugin's parameters: still white lines blended Alpha (over), plus params."""
     for name, value in {"Pattern": 2, "Spacing": 24, "Weight": 0.5, "Count": 12, "Spin": 0, "Angle": 0,
                         "OffsetX": 0, "OffsetY": 0, "Color": 1, "Color_green": 1, "Color_blue": 1,
-                        "Background": 1}.items():                    # white concentric circles on black
+                        "Blend": 0, "Zoom": 1, "Curl": FOLLOW_SPIN, **params}.items():
         host.set(name, value)
 
-    frame = host.draw()
+
+def test_plugin_describes_itself_as_the_moire_pattern_effect(host):
+    info = ctypes.string_at(host.call(FF_GET_INFO), 32)
+    assert info[8:12] == b"MMPE"                                 # not the old source's MMSP
+    assert info[12:28].rstrip(b"\0") == b"Moire Pattern"
+    assert struct.unpack_from("<I", info, 28)[0] == 0           # FF_EFFECT
+    assert host.result(FF_GET_NUM_PARAMETERS) == len(PARAM)
+    assert [host.name(i) for i in range(len(PARAM))] == list(PARAM)
+
+
+def test_plugin_draws_the_apps_pattern_over_the_clip(host):
+    pattern(host)                                                    # white concentric circles
+
+    frame = host.draw(BLACK)
 
     app = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
-    assert (frame[..., 3] == 255).all()                             # opaque black background
+    assert (frame[..., 3] == 255).all()                             # the clip is opaque, so the result is
     assert np.abs(frame[..., 0] / 255.0 - app).mean() < 0.01
 
 
+def test_on_a_transparent_clip_it_is_the_pattern_alone(host):
+    pattern(host)
+
+    frame = host.draw(CLEAR)
+
+    app = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
+    assert np.abs(frame[..., 3] / 255.0 - app).mean() < 0.01
+
+
+@pytest.mark.parametrize("mode", blend.MODES)
+def test_blend_modes_are_the_apps_with_the_clip_as_layer_a(host, mode):
+    orange = (1.0, 0.5, 0.0, 1.0)
+    pattern(host, Color=0.2, Color_green=0.6, Color_blue=1.0, Blend=blend.MODES.index(mode))
+
+    frame = host.draw(picture(orange)).astype(np.float32)
+
+    lines = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
+    want = blend.blend_np(np.ones_like(lines), lines, "#ff8000", "#3399ff", mode).astype(np.float32)
+    assert np.abs(frame - want).mean() / 255 < 0.01
+
+
+def test_two_stacked_effects_make_the_apps_two_layer_moire(host):
+    # the differentiator: one clip, two Moire Pattern effects, Difference, on black
+    pattern(host, Pattern=4, Count=36)                                       # radial lines, white
+    first = host.draw(BLACK)
+    pattern(host, Pattern=2, Spacing=18, Blend=blend.MODES.index("difference"))
+    stacked = host.draw(first)
+
+    radial = moire_studio.render_pattern("radial", 256, 24.0, 0.5, 36, 256)
+    circles = moire_studio.render_pattern("circles", 256, 18.0, 0.5, 1, 256)
+    want = blend.blend_np(radial, circles, "#ffffff", "#ffffff", "difference", "black")
+    assert np.abs(stacked[..., :3].astype(np.float32) - want).mean() / 255 < 0.02
+
+
 def spiral_on_black(host, **extra):
-    for name, value in {"Pattern": 5, "Spacing": 24, "Weight": 0.5, "Count": 3, "Spin": 0, "Angle": 0,
-                        "OffsetX": 0, "OffsetY": 0, "Color": 1, "Color_green": 1, "Color_blue": 1,
-                        "Background": 1, "Zoom": 1, "Curl": FOLLOW_SPIN, **extra}.items():
-        host.set(name, value)
-    return host.draw()[..., 0] / 255.0
+    pattern(host, Pattern=5, Count=3, **extra)
+    return host.draw(BLACK)[..., 0] / 255.0
 
 
 def spiral(bend, zoom=1.0):
@@ -168,7 +228,7 @@ def test_reversed_spin_eases_a_following_spiral_round(host):
     start = time.perf_counter()
     while time.perf_counter() - start < 0.5:
         time.sleep(0.02)
-        frame = host.draw()[..., 0] / 255.0
+        frame = host.draw(BLACK)[..., 0] / 255.0
     u = time.perf_counter() - start
     eased, instant, bend = 90 * u - 18 * u * u, -90 * u, -1 + 0.4 * u    # the arms straighten either way
     assert np.abs(frame - turned_spiral(eased, bend)).mean() < 0.05

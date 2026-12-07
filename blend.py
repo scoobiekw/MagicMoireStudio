@@ -9,7 +9,8 @@ The patterns themselves are drawn twice, and the two must agree:
   * NumPy, moire_studio.render_pattern(): MOV / PNG renders.
   * GLSL, resolume/MoireField.glsl: drawn procedurally on the GPU by the browser
     preview and the live output (this shader includes it), and by both Resolume
-    plugins. One file, so the app and the plugins stay in sync.
+    plugins. One file, so the app and the plugins stay in sync. Its blendLayers() is
+    this blending too, used here and by the Moire Pattern effect.
 A pattern change goes in both. tests/test_resolume_shader.py compares them, and
 tests/test_blend_shader.py checks this shader against blend_np(). Moire Synth's mixes,
 styles, palettes and rates are its own, not the app's.
@@ -161,30 +162,10 @@ void main() {
     // image coordinates: origin at frame centre, y pointing down
     vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y) - R * 0.5;
     float aa = cover(kindA, periodA, dutyA, countA, zoomA, bendA, offA, angA, p);
-    vec3 prem;
-    float a;
-    if (hasB == 0) {
-        a = aa;
-        prem = colA * aa;
-    } else {
-        float ab = cover(kindB, periodB, dutyB, countB, zoomB, bendB, offB, angB, p);
-        if (mode == 4) {            // mask XOR
-            a = aa * (1.0 - ab) + ab * (1.0 - aa);
-            prem = colA * aa * (1.0 - ab) + colB * ab * (1.0 - aa);
-        } else if (mode == 5) {     // mask intersect
-            a = aa * ab;
-            prem = colB * a;
-        } else {
-            vec3 bl;
-            if (mode == 1) bl = min(colA + colB, vec3(1.0));
-            else if (mode == 2) bl = abs(colA - colB);
-            else if (mode == 3) bl = vec3(1.0) - abs(colA - colB);
-            else bl = colB;
-            vec3 cr = (1.0 - aa) * colB + aa * bl;
-            prem = ab * cr + (1.0 - ab) * aa * colA;
-            a = ab + aa * (1.0 - ab);
-        }
-    }
+    vec4 m = vec4(colA * aa, aa);
+    if (hasB == 1) m = blendLayers(colA, aa, colB, cover(kindB, periodB, dutyB, countB, zoomB, bendB, offB, angB, p), mode);
+    vec3 prem = m.rgb;
+    float a = m.a;
     if (bgOn == 1) color = vec4(prem + (1.0 - a) * bgCol, 1.0);
     else color = vec4(a > 0.0 ? prem / a : vec3(0.0), a);
 }

@@ -17,10 +17,13 @@ os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())   # importing the 
 moderngl = pytest.importorskip("moderngl")
 import moire_studio  # noqa: E402
 
-# What the FFGL quickstart prepends: the version, output, default uniforms and one per parameter.
+# What the FFGL quickstart prepends for an effect: the version, output, default uniforms,
+# the clip's picture and one uniform per parameter.
 HEADER = """#version 410 core
 out vec4 fragColor;
 uniform vec2 resolution;
+in vec2 i_uv;
+uniform sampler2D inputTexture;
 uniform float time;
 uniform float Pattern;
 uniform float Spacing;
@@ -31,14 +34,16 @@ uniform float Angle;
 uniform float OffsetX;
 uniform float OffsetY;
 uniform vec3 Color;
-uniform float Background;
+uniform float Blend;
 uniform float Zoom;
 uniform float Curl;
 """
 VERTEX = """#version 410 core
+out vec2 i_uv;
 void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    i_uv = p;
 }
 """
 KINDS = list(moire_studio.PATTERNS)
@@ -61,6 +66,7 @@ def gpu():
         pytest.skip(f"no OpenGL 4.1 context: {e}")
     prog = ctx.program(vertex_shader=VERTEX, fragment_shader=HEADER + plugin_shader("MoirePattern.frag"))
     vao = ctx.vertex_array(prog, [])
+    ctx.texture((1, 1), 4, bytes(4)).use(0)          # a transparent clip: the pattern alone
     yield ctx, prog, vao
     ctx.release()
 
@@ -71,7 +77,7 @@ def draw(gpu, width, height, **params):
     fbo = ctx.simple_framebuffer((width, height), components=4, dtype="f4")
     fbo.use()
     fbo.clear()
-    values = {"resolution": (float(width), float(height)), "Color": (1.0, 1.0, 1.0), "Background": 0.0,
+    values = {"resolution": (float(width), float(height)), "Color": (1.0, 1.0, 1.0), "Blend": 0.0,
               "Rotation": 0.0, "OffsetX": 0.0, "OffsetY": 0.0, "Zoom": 1.0, "Bend": 1.0, **params}
     for name, v in values.items():
         if name in prog:

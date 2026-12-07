@@ -1,4 +1,5 @@
-// Magic Moire Studio patterns as phase fields, shared by the Resolume plugins.
+// Magic Moire Studio patterns as phase fields, and how two layers blend: shared by the
+// app's GPU renderers (blend.py) and the Resolume plugins.
 //
 // Each of the app's 17 patterns (moire_studio.render_pattern) is one to three sets of
 // lines. A set of lines is a phase: a number that goes up by 1 from one line to the
@@ -120,6 +121,25 @@ vec2 beatSD(Field a, Field b, float duty, float flow)
     if (sets > 1) { vec2 s = lineSD(ph.y, duty); sd = vec2(max(sd.x, s.x), min(sd.y, s.y)); }
     if (sets > 2) { vec2 s = lineSD(ph.z, duty); sd = vec2(max(sd.x, s.x), min(sd.y, s.y)); }
     return sd;
+}
+
+// Layer B (colour colB, coverage ab) over layer A (straight colour colA, coverage aa), as
+// blend.blend_np: the W3C blend function where they overlap, then source-over. mode: index
+// into blend.MODES (alpha, add, difference, difference_inverted, xor, intersect).
+// Returns premultiplied colour and alpha.
+vec4 blendLayers(vec3 colA, float aa, vec3 colB, float ab, int mode)
+{
+    if (mode == 4)                                                    // mask XOR
+        return vec4(colA * aa * (1.0 - ab) + colB * ab * (1.0 - aa), aa * (1.0 - ab) + ab * (1.0 - aa));
+    if (mode == 5)                                                    // mask intersect
+        return vec4(colB * aa * ab, aa * ab);
+    vec3 bl;
+    if (mode == 1) bl = min(colA + colB, vec3(1.0));
+    else if (mode == 2) bl = abs(colA - colB);
+    else if (mode == 3) bl = vec3(1.0) - abs(colA - colB);
+    else bl = colB;
+    vec3 cr = (1.0 - aa) * colB + aa * bl;
+    return vec4(ab * cr + (1.0 - ab) * aa * colA, ab + aa * (1.0 - ab));
 }
 
 // Coverage (0..1) of a signed distance. style: 0 solid, 1 outline, 2 glow, 3 neon.

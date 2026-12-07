@@ -1,5 +1,6 @@
-// "Moire Pattern": one Magic Moire Studio pattern layer as a Resolume (FFGL 2) source.
-// Put it on two layers and blend them in Resolume (Difference, Multiply...) for moire.
+// "Moire Pattern": one Magic Moire Studio pattern layer as a Resolume (FFGL 2) effect. It
+// draws over the clip's picture, blended as the app blends layer B over layer A, so two
+// stacked on one clip (say on a black solid) are the app's two layers.
 //
 // The drawing is all in MoirePattern.frag (embedded at build time as kMoirePatternFrag);
 // this file declares the parameters and turns Spin into a rotation (and the spiral curl
@@ -25,7 +26,13 @@ const std::vector< ParamOption::Option > kPatterns = {
 const int kRadial = 4;
 }
 
-class MoirePattern : public Source
+// Same order as blend.MODES: the shader's blendLayers() switches on this index.
+const std::vector< ParamOption::Option > kBlends = {
+	{ "Alpha (over)", 0 }, { "Add", 1 }, { "Difference", 2 }, { "Difference inverted", 3 },
+	{ "Mask: XOR", 4 }, { "Mask: intersect", 5 },
+};
+
+class MoirePattern : public Effect
 {
 public:
 	MoirePattern()
@@ -46,8 +53,7 @@ public:
 		AddParam( Param::Create( "Color", FF_TYPE_RED, 1.0f ) );
 		AddParam( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ) );
 		AddParam( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ) );
-		Add( ParamOption::Create( "Background", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } ) );
-		// Added later, so they go last: saved compositions keep every earlier index.
+		Add( ParamOption::Create( "Blend", kBlends, 0 ), "Blend (over the clip)" );
 		Add( ParamRange::Create( "Zoom", 1.0f, { 0.1f, 10.0f } ), "Zoom" );
 		curl = ParamOption::Create( "Curl", kCurls, 0 );
 		Add( curl, "Spiral curl" );
@@ -82,7 +88,9 @@ private:
 	double spun = 0.0;
 };
 
-static PluginInstance plugin = Source::CreatePlugin< MoirePattern >( {
-	"MMSP",         // unique 4-character plugin ID
-	"Moire Pattern" // name shown in Resolume's Sources list (max 16 characters)
+// A new ID: it was a source ("MMSP") up to 1.5.0-rc.1, and Resolume can't load a saved
+// source as an effect.
+static PluginInstance plugin = Effect::CreatePlugin< MoirePattern >( {
+	"MMPE",         // unique 4-character plugin ID
+	"Moire Pattern" // name shown in Resolume's Effects list (max 16 characters)
 } );

@@ -1,4 +1,4 @@
-# Builds the Resolume source plugins (FFGL 2), "Moire Pattern" and "Moire Synth":
+# Builds the Resolume plugins (FFGL 2), "Moire Pattern" (an effect) and "Moire Synth" (a source):
 #   Windows: MoirePattern.dll, MoireSynth.dll
 #   macOS:   MoirePattern.bundle, MoireSynth.bundle (universal: Apple Silicon + Intel)
 #

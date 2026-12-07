@@ -1,9 +1,9 @@
 # Resolume plugins: Moire Pattern and Moire Synth
 
-Two Resolume **sources** (FFGL 2) that draw on the GPU at the composition's resolution, so they stay sharp at any size:
+Two Resolume plugins (FFGL 2) that draw on the GPU at the composition's resolution, so they stay sharp at any size:
 
-- **Moire Pattern**: one pattern layer. Put it on two layers and blend them in Resolume.
-- **Moire Synth**: two patterns (carriers A and B) interfering in one clip, with mixes that layer blending can't do. See [Moire Synth](#moire-synth).
+- **Moire Pattern** (an **effect**): one pattern layer drawn over the clip it's on, blended with the app's blend modes. Effects stack, so put two (or more) on one clip and each adds a layer to the moiré.
+- **Moire Synth** (a **source**): two patterns (carriers A and B) interfering in one clip, with mixes that layer blending can't do. See [Moire Synth](#moire-synth).
 
 ## Install
 
@@ -16,9 +16,12 @@ The files are attached to each [release](https://github.com/scoobiekw/MagicMoire
 
 ## Make a moiré
 
-1. In **Sources**, drag **Moire Pattern** onto a clip slot on layer 1 (layer A) and again on layer 2 (layer B).
-2. Give them different **Spin** values or **Offsets**, e.g. A: Radial lines, Spin 4; B: Radial lines, Spin -6, Offset X 0.1.
-3. Set layer 2's blend mode to **Difference** (or Multiply, Screen, Alpha...). White lines on a black or transparent background suit Difference and Screen; black lines on white suit Multiply.
+1. Make a clip to draw on: a black **Solid Color** source, say (or any video: the pattern goes over it).
+2. In **Effects**, drag **Moire Pattern** onto the clip twice. The first is the app's layer A, the second its layer B.
+3. Give them different **Spin** values or **Offsets**, e.g. A: Radial lines, Spin 4; B: Radial lines, Spin -6, Offset X 0.1.
+4. Set the second one's **Blend** to **Difference**: white lines cancel where they cross, which is the moiré. A third or fourth effect adds more layers in the same way.
+
+Moire Pattern used to be a source (up to 1.5.0-rc.1). It's a new plugin ID now, so a composition saved with the old source shows it missing: add the effect again.
 
 ## Moire Pattern parameters
 
@@ -32,7 +35,7 @@ The files are attached to each [release](https://github.com/scoobiekw/MagicMoire
 | **Start angle** | Rotation added on top of the spin (−180–180°). Animate this for a beat-synced turn. |
 | **Offset X / Y** | Moves the pattern's centre: −1 to 1 goes from one edge of the composition to the other. |
 | **Colour** | The line colour (white by default). |
-| **Background** | Transparent, black or white. |
+| **Blend (over the clip)** | How the pattern meets the picture under it, as in the app (the picture is layer A, the pattern layer B): **Alpha (over)**, **Add**, **Difference**, **Difference inverted**, **Mask: XOR** (holes where both), **Mask: intersect** (the pattern only where the picture is). On a transparent clip it's the pattern alone. |
 | **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
 | **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn; when Spin changes sign the spiral slows, stops as its arms straighten and comes back the other way, over 5 s. *Clockwise* / *Counterclockwise* fix the curl as if turning that way. |
 
@@ -113,7 +116,7 @@ Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. 
 | File | What it is |
 |---|---|
 | `MoireField.glsl` | The 17 patterns as phase fields, and how to draw them (styles, softness); shared by both plugins |
-| `MoirePattern.frag`, `MoirePattern.cpp` | Moire Pattern: one field drawn; parameters, Spin turned into a rotation each frame |
+| `MoirePattern.frag`, `MoirePattern.cpp` | Moire Pattern (effect): one field drawn and blended over the clip; parameters, Spin turned into a rotation each frame |
 | `MoireSynth.frag`, `MoireSynth.cpp` | Moire Synth: the mixes, palettes and morphs; parameters, and what's on screen each frame (rates, morphs, smoothing, beat clock) |
 | `CMakeLists.txt` | Build; embeds `MoireField.glsl` + each `.frag` into its plugin (the FFGL quickstart adds the uniforms) |
 | `MoirePattern.def`, `Info.plist.in` | Windows export list, macOS bundle info (used by both) |
