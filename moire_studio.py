@@ -598,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if self._refused(u.path):
             return
-        if u.path == "/":
+        if u.path in ("/", "/view"):         # /view: the same page showing only the picture
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
         if u.path == "/api/patterns":

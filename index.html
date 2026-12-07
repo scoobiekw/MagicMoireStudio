@@ -28,6 +28,10 @@
                background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:0 14px 14px; box-shadow:0 8px 28px rgba(0,0,0,.6); }
   .menuPanel section + section { border-top:1px solid var(--line); margin-top:14px; }
   .help { padding-left:18px; color:var(--dim); }
+  body.viewer { padding:0; overflow:hidden; background:#000; }
+  body.viewer > :not(#wrap) { display:none !important; }
+  body.viewer #wrap { position:fixed; inset:0; width:100vw; height:100vh; aspect-ratio:auto; border:0; border-radius:0; background:#000; }
+  body.viewer.idle, body.viewer.idle * { cursor:none; }
   .help li { margin:4px 0; }
   #boxes fieldset { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:4px 12px 12px; margin:0 0 16px; min-width:0; }
   #boxes legend { padding:0 4px; }
@@ -263,6 +267,12 @@
         <label class="check"><input type="checkbox" id="spoutFlip"> Flip vertically (if it arrives upside down)</label>
         <div class="info" id="spoutInfo">Off. Uses the output width and height, FPS, blend and background; follows play, pause and scrub.</div>
     </section>
+    <section>
+      <h2>Viewer</h2>
+      <p class="dim" style="white-space:normal">The picture alone, filling the screen, for a projector, a second screen or a tablet.
+        Double-click it for fullscreen. It follows every change made here, over OSC or from another device.</p>
+      <a href="/view" target="_blank" rel="noopener">Open the viewer</a>
+    </section>
 </div>
 <div class="menuPanel" data-panel="help" hidden>
     <section>
@@ -296,7 +306,11 @@
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CLIENT = "web-" + Math.random().toString(36).slice(2, 10);
-const PREVIEW = 720;
+// /view: the same page showing only the picture, filling the screen (letterboxed to the output's
+// shape), for a projector, a second screen or a tablet. It draws at the screen's resolution: the
+// geometry scales with PREVIEW (previewScale), so the picture is the preview's, only sharper.
+const VIEWER = location.pathname === "/view";
+const PREVIEW = VIEWER ? Math.min(3840, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1))) : 720;
 const LAYER_KEYS = ["kind", "color", "period", "duty", "count", "spin", "angle", "x", "y", "zoom", "curl"];
 let CFG, PATTERNS = {}, layers = [];
 let loopT = null, playing = true, t = 0, last = performance.now();
@@ -418,7 +432,8 @@ function canvasChanged() {
   canvasKey = key;
   const [pw, ph] = previewDims(), v = $("view");
   v.width = pw; v.height = ph;
-  v.style.width = `${pw / PREVIEW * 100}%`; v.style.height = `${ph / PREVIEW * 100}%`;
+  if (VIEWER) { v.style.width = `min(100vw, ${pw / ph * 100}vh)`; v.style.height = "auto"; v.style.aspectRatio = `${pw} / ${ph}`; }
+  else { v.style.width = `${pw / PREVIEW * 100}%`; v.style.height = `${ph / PREVIEW * 100}%`; }
   const half = { x: outW() / 2, y: outH() / 2 };
   document.querySelectorAll('input[data-k="x"], input[data-k="y"]').forEach(i => { i.min = -half[i.dataset.k]; i.max = half[i.dataset.k]; });
   sizeNote();
@@ -1094,6 +1109,24 @@ function menus() {
 }
 menus();
 
+// The viewer: only the picture. Double-click (or double-tap) for fullscreen; the pointer hides
+// when it stops moving. It changes nothing, so it never pushes state.
+function viewer() {
+  document.title = "Magic Moire Studio · viewer";
+  document.body.classList.add("viewer");
+  const wrap = $("wrap");
+  document.body.appendChild(wrap);
+  wrap.addEventListener("dblclick", () => {
+    const d = document, full = d.fullscreenElement || d.webkitFullscreenElement;
+    if (full) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else (wrap.requestFullscreen || wrap.webkitRequestFullscreen).call(wrap);
+  });
+  let idle;
+  const woke = () => { document.body.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.add("idle"), 2000); };
+  document.addEventListener("pointermove", woke);
+  woke();
+}
+
 // ---------------------------------------------------------------- start
 (async () => {
   CFG = await fetch("/api/config").then(r => r.json());
@@ -1112,6 +1145,13 @@ menus();
   layers = CFG.defaults.map(d => ({ ...d }));
   buildLayer(layers[0], 0, $("layerA"));
   buildLayer(layers[1], 1, $("layerB"));
+  if (VIEWER) {
+    viewer();
+    listen();
+    try { await initGL(); } catch (e) { /* nothing to show it in */ }
+    requestAnimationFrame(draw);
+    return;
+  }
   panes();               // after the layers are built, so their heights count in the first layout
   listen();              // first answer applies the app's current state
   await sleep(150);

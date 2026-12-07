@@ -371,3 +371,16 @@ def test_config_says_where_other_devices_find_the_page_and_whether_this_is_one(a
     assert f"http://{network_address()}:{port}/" in config["remote_urls"]
     assert config["local"] is True
     assert json.loads(from_other_device(app, "/api/config")[1])["local"] is False
+
+
+def test_viewer_page_is_the_same_page_in_viewer_mode(app):
+    with urllib.request.urlopen(app.base + "/view", timeout=10) as r:
+        viewer = r.read().decode()
+    assert viewer == page(app)         # one renderer: the page draws the picture either way
+    assert 'location.pathname === "/view"' in viewer
+
+
+def test_other_devices_get_the_viewer_only_with_network_control_on(app):
+    assert from_other_device(app, "/view")[0] == 403
+    app("/api/settings", {"remote_control": True})
+    assert from_other_device(app, "/view")[0] == 200
