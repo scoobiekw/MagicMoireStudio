@@ -42,14 +42,22 @@ void main() {
 KINDS = list(moire_studio.PATTERNS)
 
 
+def plugin_shader(frag):
+    """The shader source CMake embeds: the shared fields, then the plugin's own .frag."""
+    parts = []
+    for name in ("MoireField.glsl", frag):
+        with open(os.path.join(ROOT, "resolume", name), encoding="utf-8") as f:
+            parts.append(f.read())
+    return "\n".join(parts)
+
+
 @pytest.fixture(scope="module")
 def gpu():
     try:
         ctx = moderngl.create_standalone_context(require=410)
     except Exception as e:
         pytest.skip(f"no OpenGL 4.1 context: {e}")
-    with open(os.path.join(ROOT, "resolume", "MoirePattern.frag"), encoding="utf-8") as f:
-        prog = ctx.program(vertex_shader=VERTEX, fragment_shader=HEADER + f.read())
+    prog = ctx.program(vertex_shader=VERTEX, fragment_shader=HEADER + plugin_shader("MoirePattern.frag"))
     vao = ctx.vertex_array(prog, [])
     yield ctx, prog, vao
     ctx.release()

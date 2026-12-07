@@ -6,8 +6,10 @@ The same maths runs in three places so they always agree:
   * MOV / PNG renders (NumPy)           - blend_np()
 
 The patterns themselves are drawn by moire_studio.render_pattern() for all three, and
-again in GLSL by the Resolume plugin (resolume/MoirePattern.frag, one layer, no blend):
-a pattern change goes in both. tests/test_resolume_shader.py compares them.
+again in GLSL for the Resolume plugins (resolume/MoireField.glsl, shared by Moire Pattern
+and Moire Synth): a pattern change goes in both. tests/test_resolume_shader.py and
+tests/test_resolume_synth_shader.py compare them. Moire Synth's mixes, styles, palettes
+and rates are its own, not the app's.
 
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the

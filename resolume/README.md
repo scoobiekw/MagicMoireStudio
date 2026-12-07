@@ -1,13 +1,18 @@
-# Moire Pattern: Resolume plugin
+# Resolume plugins: Moire Pattern and Moire Synth
 
-One Magic Moire Studio pattern layer as a Resolume **source** (FFGL 2). It draws on the GPU at the composition's resolution, so it stays sharp at any size.
+Two Resolume **sources** (FFGL 2) that draw on the GPU at the composition's resolution, so they stay sharp at any size:
+
+- **Moire Pattern**: one pattern layer. Put it on two layers and blend them in Resolume.
+- **Moire Synth**: two patterns (carriers A and B) interfering in one clip, with mixes that layer blending can't do. See [Moire Synth](#moire-synth).
 
 ## Install
 
-- **Windows:** copy `MoirePattern.dll` into `Documents\Resolume Arena\Extra Effects` (or `Resolume Avenue`), then restart Resolume.
-- **macOS:** unzip `MoirePattern-FFGL-osx-universal.zip` and put `MoirePattern.bundle` into `~/Documents/Resolume Arena/Extra Effects`, then restart Resolume. It's a universal build (Apple Silicon and Intel). It isn't signed: if Resolume can't load it, run `xattr -dr com.apple.quarantine ~/Documents/Resolume\ Arena/Extra\ Effects/MoirePattern.bundle` once.
+- **Windows:** copy `MoirePattern.dll` and/or `MoireSynth.dll` into `Documents\Resolume Arena\Extra Effects` (or `Resolume Avenue`), then restart Resolume.
+- **macOS:** unzip `MoirePattern-FFGL-osx-universal.zip` / `MoireSynth-FFGL-osx-universal.zip` and put the `.bundle` into `~/Documents/Resolume Arena/Extra Effects`, then restart Resolume. They're universal builds (Apple Silicon and Intel). They aren't signed: if Resolume can't load one, run `xattr -dr com.apple.quarantine ~/Documents/Resolume\ Arena/Extra\ Effects/MoireSynth.bundle` (or `MoirePattern.bundle`) once.
 
-Both files are attached to each [release](https://github.com/scoobiekw/MagicMoireStudio/releases/latest). Resolume 7.4 or later is needed for the parameter names.
+The files are attached to each [release](https://github.com/scoobiekw/MagicMoireStudio/releases/latest). Resolume 7.4 or later is needed for the parameter names, 7.3 for Moire Synth's parameter groups.
+
+**Other hosts.** These are FFGL **2** plugins. Resolume Arena, Avenue and Wire load them. Hosts that only support FFGL 1.x can't. The parameter groups, display names and beat clock are FFGL 2 features: a host without them still draws, but shows the raw names, and "Per beat" rates follow a fixed 120 BPM.
 
 ## Make a moiré
 
@@ -15,7 +20,7 @@ Both files are attached to each [release](https://github.com/scoobiekw/MagicMoir
 2. Give them different **Spin** values or **Offsets**, e.g. A: Radial lines, Spin 4; B: Radial lines, Spin -6, Offset X 0.1.
 3. Set layer 2's blend mode to **Difference** (or Multiply, Screen, Alpha...). White lines on a black or transparent background suit Difference and Screen; black lines on white suit Multiply.
 
-## Parameters
+## Moire Pattern parameters
 
 | Parameter | What it does |
 |---|---|
@@ -31,6 +36,63 @@ Both files are attached to each [release](https://github.com/scoobiekw/MagicMoir
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
 
+## Moire Synth
+
+Carriers A and B are each a full pattern (any of the 17, with its own spacing, weight, count, spin, angle, drift and offset). The **Mix** decides how they meet. Because the mix happens on the patterns' *phases* (where each pixel sits between two lines) rather than on finished pictures, it can do things two blended layers can't:
+
+| Mode | What you see |
+|---|---|
+| Over / Multiply / Difference | The usual: A and B both, only where both, either but not both. One clip, no layer blending needed. |
+| **Moire (beat only)** | Only the moiré: lines where A's and B's phases agree, without the fine lines that make it. The beat of two gratings, the hyperbolas of two offset ring sets, the petals of radial lines with different counts. |
+| **Phase shift (B moves A)** | Inside B's lines, A's lines move on by **Depth** of a cycle. Depth 0.5 reveals B as a hidden image in A's lines, like a moiré magnifier. |
+| **Warp (B bends A)** | B's phase pushes A's space around in a circle, up to **Depth** × A's spacing. |
+| A only / B only | One carrier, e.g. to set it up. |
+
+**Every live change is seamless.** Nothing you touch cuts the picture:
+
+- **Choices morph.** Changing a Pattern or Count melts the old shape into the new one (the two shapes' distance fields are blended, so lines bend into circles, spokes twist into a spiral). Mode, Style, Palette, Colour cycles and Background crossfade. **Morph time** sets how long that takes (0 = cut), in seconds, or beats when Rates is *Per beat*. A change made during a morph waits for it to finish, then the next morph goes straight to the newest value, so you can sweep a knob through all 17 patterns.
+- **Values ease.** Offsets, Angle, Spacing, Line weight, Depth, Softness and Colour follow their parameter through **Smoothing** (seconds), so a jump sent by OSC or a MIDI button glides instead of snapping. Angle takes the short way round, and spacing eases evenly at any size. Set Smoothing to 0 when a Resolume LFO or BPM sync should hit exactly.
+- **Rates glide.** Spin (degrees), Drift (lines; + flows outward on rings and spirals) and Colour drift (palette cycles) are *rates*. The plugin adds them up frame by frame, so turning a rate knob or flipping its direction never makes the picture jump, and **Glide** gives every rate momentum: a change eases in over that many seconds. Set **Rates** to *Per beat* and the same numbers become per beat of Resolume's clock, so tempo changes, tap and nudge carry the motion with them (4 beats to a bar). Use Resolume's own LFOs, BPM sync and audio analysis on any parameter as usual: positions (Angle, Offset, Depth...) for wobble and sync, rates for continuous motion.
+
+**Looks.** Style draws the lines Solid, Outline, Glow or Neon; **Softness** fades solid edges (up to smooth sine bands), thickens outlines and widens glows. The palette is chosen by the interference: **Colour cycles** is how many times it goes round across each beat between A and B (0 = one colour everywhere, moved by Colour drift).
+
+### Parameters and OSC addresses
+
+Resolume shows these in collapsible groups. Each parameter's name (left column) is fixed: compositions save it, and Resolume builds the parameter's OSC address from it, word for word, after the plugin's name lowercased:
+
+```
+/composition/layers/2/clips/7/video/source/moiresynth/a_spacing
+```
+
+The groups don't appear in the address, so the names carry them as a prefix, `group_name`, and a controller layout can follow the same structure. Resolume also offers each control's address for the selected or playing clip instead of a fixed one (hover it with OSC shortcuts open): that's the one to use when busking, so one controller page follows whatever clip you trigger.
+
+| Group | Name | Shown as | Range |
+|---|---|---|---|
+| Carrier A | `a_pattern` | Pattern | the 17 patterns |
+| | `a_spacing` | Spacing (px) | 6–600 |
+| | `a_weight` | Line weight | 0.05–0.95 |
+| | `a_count` | Count (rays/arms) | 1–180 |
+| | `a_spin` | Spin (deg) | −90–90 per second or beat |
+| | `a_angle` | Angle | −180–180° |
+| | `a_drift` | Drift (lines) | −4–4 per second or beat |
+| | `a_x`, `a_y` | Offset X, Offset Y | −1–1 (edge to edge) |
+| Carrier B | `b_pattern` … `b_y` | the same for B | |
+| Mix | `mix_mode` | Mode | the modes above |
+| | `mix_depth` | Depth (shift/warp) | 0–1 |
+| Motion | `motion_slew` | Glide (s) | 0–5 |
+| | `motion_sync` | Rates | Per second, Per beat |
+| | `motion_morph` | Morph time | 0–8 seconds or beats |
+| | `motion_smooth` | Smoothing (s) | 0–2 |
+| Look | `look_style` | Style | Solid, Outline, Glow, Neon |
+| | `look_soft` | Softness | 0–1 |
+| | `look_palette` | Palette | Solid colour, Rainbow, Thin film, Fire, Ice, Tinted |
+| | `look_cycles` | Colour cycles | 0–8 |
+| | `look_drift` | Colour drift | −2–2 per second or beat |
+| | `look_color` (+ `_green`, `_blue`) | colour | Solid colour, and Tinted's tint |
+| | `look_bg` | Background | Transparent, Black, White |
+
+The default clip is two ring sets, B a little to the right and flowing outward, mixed by Difference.
+
 ## Build it yourself
 
 Needs CMake 3.20+ and Visual Studio 2019+ (Windows) or Xcode command line tools (macOS). The FFGL SDK is downloaded at a pinned commit.
@@ -40,15 +102,16 @@ cmake -S resolume -B build/resolume
 cmake --build build/resolume --config Release
 ```
 
-Windows output: `build/resolume/Release/MoirePattern.dll`. macOS: `build/resolume/MoirePattern.bundle`.
+Windows output: `build/resolume/Release/MoirePattern.dll` and `MoireSynth.dll`. macOS: `build/resolume/MoirePattern.bundle` and `MoireSynth.bundle`.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `MoirePattern.frag` | The patterns as a GLSL shader (the FFGL quickstart adds the uniforms) |
-| `MoirePattern.cpp` | Parameters, and Spin turned into a rotation each frame |
-| `CMakeLists.txt` | Build; embeds the shader into the plugin |
-| `MoirePattern.def`, `Info.plist.in` | Windows export list, macOS bundle info |
+| `MoireField.glsl` | The 17 patterns as phase fields, and how to draw them (styles, softness); shared by both plugins |
+| `MoirePattern.frag`, `MoirePattern.cpp` | Moire Pattern: one field drawn; parameters, Spin turned into a rotation each frame |
+| `MoireSynth.frag`, `MoireSynth.cpp` | Moire Synth: the mixes, palettes and morphs; parameters, and what's on screen each frame (rates, morphs, smoothing, beat clock) |
+| `CMakeLists.txt` | Build; embeds `MoireField.glsl` + each `.frag` into its plugin (the FFGL quickstart adds the uniforms) |
+| `MoirePattern.def`, `Info.plist.in` | Windows export list, macOS bundle info (used by both) |
 
-Tests: `tests/test_resolume_shader.py` compares the shader with the app's renderer for every pattern, and `tests/test_resolume_plugin.py` loads the built plugin the way Resolume does and checks a frame. Both need a GPU, so they skip on CI.
+Tests: `tests/test_resolume_shader.py` and `tests/test_resolume_synth_shader.py` compare the shaders with the app's renderer for every pattern and check the mixes against their definitions and the physics of moiré; `tests/test_resolume_plugin.py` and `tests/test_resolume_synth_plugin.py` load the built plugins the way Resolume does: parameter names and groups, frames, and rates driven by a beat clock. They need a GPU, so they skip on CI.
