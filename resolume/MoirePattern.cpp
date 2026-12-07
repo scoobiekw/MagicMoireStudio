@@ -52,13 +52,15 @@ public:
 		Add( ParamRange::Create( "OffsetX", 0.0f, { -1.0f, 1.0f } ), "Offset X" );
 		Add( ParamRange::Create( "OffsetY", 0.0f, { -1.0f, 1.0f } ), "Offset Y" );
 		// Colour as three params the quickstart sends as one vec3 "Color" (white by default)
-		AddParam( Param::Create( "Color", FF_TYPE_RED, 1.0f ) );
-		AddParam( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ) );
-		AddParam( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ) );
+		Add( Param::Create( "Color", FF_TYPE_RED, 1.0f ), "Color red" );
+		Add( Param::Create( "Color_green", FF_TYPE_GREEN, 1.0f ), "Color green" );
+		Add( Param::Create( "Color_blue", FF_TYPE_BLUE, 1.0f ), "Color blue" );
 		Add( ParamOption::Create( "Blend", kBlends, 0 ), "Blend (over the clip)" );
 		Add( ParamRange::Create( "Zoom", 1.0f, { 0.1f, 10.0f } ), "Zoom" );
 		curl = ParamOption::Create( "Curl", kCurls, 0 );
 		Add( curl, "Spiral curl" );
+		// Added in 1.5 (the app's colour alpha), last so saved compositions keep their params
+		Add( ParamRange::Create( "Opacity", 1.0f, { 0.0f, 1.0f } ), "Opacity" );
 	}
 
 	void Update() override

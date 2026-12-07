@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from blend import CURLS, MODES, bend_at, curl_target, layer_turn, mode_name, parse_color
+from blend import CURLS, MODES, background_color, bend_at, curl_target, layer_turn, mode_name, parse_color
 
 APP_VERSION = "1.5.0-rc.3"
 REPO = "scoobiekw/MagicMoireStudio"
@@ -22,7 +22,7 @@ DEFAULT_LAYERS = [
 
 DEFAULT_STATE = {
     "layers": DEFAULT_LAYERS,
-    "mode": "alpha", "background": "transparent", "codec": "hap",
+    "mode": "alpha", "background": "#00000000", "codec": "hap",
     "width": 2160, "height": 2160, "fps": 30, "duration_mode": "loop", "duration": 10, "max_loop": 120,
     "enabled": False, "name": "Magic Moire Studio", "flip": False,
     "playing": True, "t": 0.0,
@@ -37,7 +37,6 @@ RANGES = {
 MAX_SIDE = 8192
 CHOICES = {
     "mode": MODES,
-    "background": ["transparent", "white", "black"],
     "codec": ["hap", "prores", "png"],
     "duration_mode": ["loop", "fixed"],
 }
@@ -136,6 +135,8 @@ class StateStore:
                         L[k] = int(round(v)) if k == "count" else round(v, 4)  # OSC floats are 32-bit
             if "mode" in patch:
                 patch = dict(patch, mode=mode_name(patch["mode"]))   # accepts old names like "union"
+            if "background" in patch and background_color(patch["background"]):
+                d["background"] = background_color(patch["background"])   # a colour, or an old name
             for k, opts in CHOICES.items():
                 if k in patch and patch[k] in opts:
                     d[k] = patch[k]

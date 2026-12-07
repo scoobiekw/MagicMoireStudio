@@ -34,9 +34,10 @@ Moire Pattern used to be a source (up to 1.5.0-rc.1). It's a new plugin ID now, 
 | **Spin (deg/s)** | Rotation speed; + turns clockwise (−90–90). Changing it never makes the pattern jump. |
 | **Start angle** | Rotation added on top of the spin (−180–180°). Animate this for a beat-synced turn. |
 | **Offset X / Y** | Moves the pattern's centre: −1 to 1 goes from one edge of the composition to the other. |
-| **Colour** | The line colour (white by default). |
+| **Color red / green / blue** | The line colour (white by default). |
 | **Blend (over the clip)** | How the pattern meets the picture under it, as in the app (the picture is layer A, the pattern layer B): **Alpha (over)**, **Add**, **Difference**, **Difference inverted**, **Mask: XOR** (holes where both), **Mask: intersect** (the pattern only where the picture is). On a transparent clip it's the pattern alone. |
 | **Zoom** | Scales the whole pattern about its centre (0.1–10, 1 = as drawn). |
+| **Opacity** | How strongly the lines are drawn (0–1, 1 by default), as the alpha of a line colour in the app: 0.5 draws them as half-transparent lines would be, in every blend mode. |
 | **Spiral curl** | Spirals only. *Follow spin* trails the arms behind the turn, half a turn at the frame's edge (as the app does). When Spin changes sign, the spiral slows, stops as its arms straighten and comes back the other way, over 5 s on an S-curve. *Clockwise* / *Counterclockwise* fix the curl as if turning that way, with the pattern's full winding. |
 
 Patterns, spacing and line weight match the app exactly, so a look made in the app can be rebuilt here (the app's Offset in px ÷ half the width or height gives the plugin's Offset).
@@ -95,7 +96,7 @@ The groups don't appear in the address, so the names carry them as a prefix, `gr
 | | `look_palette` | Palette | Solid colour, Rainbow, Thin film, Fire, Ice, Tinted |
 | | `look_cycles` | Colour cycles | 0–8 |
 | | `look_drift` | Colour drift | −2–2 per second or beat |
-| | `look_color` (+ `_green`, `_blue`) | colour | Solid colour, and Tinted's tint |
+| | `look_color` (+ `_green`, `_blue`) | Look Color red, green, blue (Solid, Tinted) | The Solid colour palette's colour, and Tinted's tint. The other palettes ignore it. |
 | | `look_bg` | Background | Transparent, Black, White |
 
 The default clip is two ring sets, B a little to the right and flowing outward, mixed by Difference.

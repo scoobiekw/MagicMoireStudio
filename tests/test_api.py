@@ -384,3 +384,41 @@ def test_other_devices_get_the_viewer_only_with_network_control_on(app):
     assert from_other_device(app, "/view")[0] == 403
     app("/api/settings", {"remote_control": True})
     assert from_other_device(app, "/view")[0] == 200
+
+
+# RGBA colours: a line colour's alpha draws its layer that much fainter, and the background is a
+# colour the picture is laid over (alpha 0 is transparent).
+def still(app, background, **layer):
+    app("/api/state", {"client": "test", "state": {
+        "width": 400, "height": 300, "background": background, "playing": False, "t": 0,
+        "layers": {"0": {"kind": "lines", "period": 40, "duty": 0.5, "spin": 0, "angle": 0, "x": 0, "y": 0,
+                         **layer}, "1": {"on": False}}}})
+    return png_pixels(app("/api/png", {"t": 0})["path"])
+
+
+def test_white_lines_at_half_alpha_on_black_are_mid_grey(app):
+    px = still(app, "#000000", color="#ffffff80")
+
+    assert px.shape[2] == 3                       # an opaque background: no alpha channel
+    assert abs(px[..., 0].max() - 128) <= 2       # the lines' cores, half of white
+    assert px[..., 0].min() <= 2                  # the gaps, black
+
+
+def test_a_translucent_background_stays_translucent_in_the_frame(app):
+    px = still(app, "#ff000080", color="#00000000")   # lines with no alpha: only the background shows
+
+    assert px.shape[2] == 4
+    assert np.abs(px - [255, 0, 0, 128]).max() <= 1
+
+
+def test_a_half_alpha_line_on_a_transparent_background_is_half_opaque(app):
+    px = still(app, "#00000000", color="#ffffff80")
+
+    assert abs(px[..., 3].max() - 128) <= 2
+    assert (px[..., :3][px[..., 3] > 64] >= 253).all()   # and white wherever it shows
+
+
+@pytest.mark.parametrize("old, colour", [("transparent", "#00000000"), ("white", "#ffffff"), ("black", "#000000")])
+def test_old_background_names_still_set_the_background(app, old, colour):
+    app("/api/state", {"client": "test", "state": {"background": old}})
+    assert app("/api/state")["state"]["background"] == colour

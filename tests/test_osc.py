@@ -174,3 +174,21 @@ def test_a_spiral_with_a_fixed_curl_turns_back_at_once(osc):
     osc.handle("/moire/a/spin", [-10.0])
 
     assert turn_rate(osc.state()["layers"][0], osc.state()["t"] + 0.01) == pytest.approx(-10.0)
+
+
+@pytest.mark.parametrize("args, colour", [
+    (["white"], "#ffffff"), (["transparent"], "#00000000"), ([2], "#000000"),     # as before
+    (["#FF000080"], "#ff000080"), ([1, 0, 0, 0.5], "#ff000080"), ([255, 255, 255], "#ffffff"),
+])
+def test_background_takes_a_name_an_index_or_a_colour(osc, args, colour):
+    assert osc.handle("/moire/background", args)
+    assert osc.state()["background"] == colour
+
+
+def test_layer_colour_takes_an_alpha(osc):
+    assert osc.handle("/moire/a/color", [1, 1, 1, 0.5])
+    assert osc.state()["layers"][0]["color"] == "#ffffff80"
+    assert osc.handle("/moire/b/color", ["#00ff0040"])
+    assert osc.state()["layers"][1]["color"] == "#00ff0040"
+    assert osc.handle("/moire/b/color", ["#00ff00ff"])          # opaque: written as before
+    assert osc.state()["layers"][1]["color"] == "#00ff00"

@@ -27,11 +27,11 @@ import moire_studio  # noqa: E402
 PLUGIN = os.environ.get("MOIRE_FFGL_PLUGIN") or os.path.join(ROOT, "build", "resolume", "Release", "MoirePattern.dll")
 FF_GET_INFO, FF_INITIALISE_V2, FF_DEINITIALISE = 0, 34, 2
 FF_GET_NUM_PARAMETERS, FF_GET_PARAMETER_NAME, FF_SET_PARAMETER = 4, 5, 8
-FF_SET_BEATINFO, FF_GET_PARAM_GROUP = 38, 50
+FF_SET_BEATINFO, FF_GET_PARAM_GROUP, FF_GET_PARAM_DISPLAY_NAME = 38, 50, 51
 FF_PROCESS_OPENGL, FF_INSTANTIATE_GL, FF_DEINSTANTIATE_GL = 17, 18, 19
 PARAM = {"Pattern": 0, "Spacing": 1, "Weight": 2, "Count": 3, "Spin": 4, "Angle": 5,
          "OffsetX": 6, "OffsetY": 7, "Color": 8, "Color_green": 9, "Color_blue": 10, "Blend": 11,
-         "Zoom": 12, "Curl": 13}
+         "Zoom": 12, "Curl": 13, "Opacity": 14}   # Opacity last: saved compositions keep their params
 FOLLOW_SPIN, CLOCKWISE, COUNTERCLOCKWISE = 0, 1, 2
 
 
@@ -72,6 +72,13 @@ class Host:
         # GetStringStruct: uint32 parameter, then StringBufferStruct (char* address, uint32 maxToWrite)
         buf = ctypes.create_string_buffer(struct.pack("<I4xQI4x", index, ctypes.addressof(out), 63))
         assert self.result(FF_GET_PARAM_GROUP, ctypes.addressof(buf)) == 0
+        return out.value.decode()
+
+    def display(self, index):
+        """The label Resolume shows for a parameter (an instance's)."""
+        out = ctypes.create_string_buffer(64)
+        buf = ctypes.create_string_buffer(struct.pack("<I4xQI4x", index, ctypes.addressof(out), 63))
+        assert self.result(FF_GET_PARAM_DISPLAY_NAME, ctypes.addressof(buf), self.instance) == 0
         return out.value.decode()
 
     def beat(self, bpm, bar_phase):
@@ -132,7 +139,7 @@ def pattern(host, **params):
     """Sets the plugin's parameters: still white lines blended Alpha (over), plus params."""
     for name, value in {"Pattern": 2, "Spacing": 24, "Weight": 0.5, "Count": 12, "Spin": 0, "Angle": 0,
                         "OffsetX": 0, "OffsetY": 0, "Color": 1, "Color_green": 1, "Color_blue": 1,
-                        "Blend": 0, "Zoom": 1, "Curl": FOLLOW_SPIN, **params}.items():
+                        "Blend": 0, "Zoom": 1, "Curl": FOLLOW_SPIN, "Opacity": 1, **params}.items():
         host.set(name, value)
 
 
@@ -143,6 +150,11 @@ def test_plugin_describes_itself_as_the_moire_pattern_effect(host):
     assert struct.unpack_from("<I", info, 28)[0] == 0           # FF_EFFECT
     assert host.result(FF_GET_NUM_PARAMETERS) == len(PARAM)
     assert [host.name(i) for i in range(len(PARAM))] == list(PARAM)
+
+
+def test_colour_and_opacity_have_readable_labels(host):
+    # the names (and so the OSC addresses) stay as they were; only what Resolume shows changes
+    assert [host.display(PARAM[n]) for n in ("Color", "Color_green", "Color_blue", "Opacity")] ==         ["Color red", "Color green", "Color blue", "Opacity"]
 
 
 def test_plugin_draws_the_apps_pattern_over_the_clip(host):
@@ -173,6 +185,18 @@ def test_blend_modes_are_the_apps_with_the_clip_as_layer_a(host, mode):
 
     lines = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
     want = blend.blend_np(np.ones_like(lines), lines, "#ff8000", "#3399ff", mode).astype(np.float32)
+    assert np.abs(frame - want).mean() / 255 < 0.01
+
+
+@pytest.mark.parametrize("mode", blend.MODES)
+def test_opacity_is_the_apps_colour_alpha(host, mode):
+    orange = (1.0, 0.5, 0.0, 1.0)
+    pattern(host, Color=0.2, Color_green=0.6, Color_blue=1.0, Opacity=0.5, Blend=blend.MODES.index(mode))
+
+    frame = host.draw(picture(orange)).astype(np.float32)
+
+    lines = moire_studio.render_pattern("circles", 256, 24.0, 0.5, 12, 256)
+    want = blend.blend_np(np.ones_like(lines), lines, "#ff8000", "#3399ff80", mode).astype(np.float32)
     assert np.abs(frame - want).mean() / 255 < 0.01
 
 

@@ -29,7 +29,7 @@ def test_a_changed_look_and_output_come_back_after_a_restart(tmp_path):
     again, _ = started(path)
 
     st = again.snapshot()["state"]
-    assert (st["mode"], st["background"], st["width"], st["height"]) == ("difference", "black", 1920, 1080)
+    assert (st["mode"], st["background"], st["width"], st["height"]) == ("difference", "#000000", 1920, 1080)
     assert (st["name"], st["flip"]) == ("Stage left", True)
     assert {k: st["layers"][0][k] for k in ("kind", "spin", "color")} == \
         {"kind": "spiral", "spin": 12, "color": "#ff2200"}

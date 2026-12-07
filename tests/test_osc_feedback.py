@@ -88,9 +88,20 @@ def test_choices_colour_and_switches_are_sent_in_controller_friendly_forms(rig, 
         "/moire/b/on": [0],
         "/moire/mode": [4],
         "/moire/background": [2],
+        "/moire/background/color": ["#000000"],
         "/moire/play": [0],
         "/moire/live": [1],
     }
+
+
+def test_a_background_colour_with_no_name_is_sent_as_a_colour_only(rig, ctl):
+    store, fb = rig
+    fb.sync()
+    ctl.received()
+
+    store.apply({"background": "#ff000080"}, "page-1")
+
+    assert dict(ctl.received()) == {"/moire/background/color": ["#ff000080"]}
 
 
 def test_change_from_a_controller_is_not_echoed_back_to_it(rig, ctl):
@@ -119,7 +130,7 @@ def test_controller_that_connects_later_gets_every_value_on_first_contact(rig, c
     got = dict(ctl.received())
     assert got["/moire/a/spin"] == [pytest.approx(12.0)]
     assert got["/moire/mode"] == [1]
-    assert len(got) == 51                              # A 20, B 21 (with "on"), 9 globals, time
+    assert len(got) == 52                              # A 20, B 21 (with "on"), 10 globals, time
 
     store.apply({"mode": "xor"}, "page-1")             # and now it follows changes
     assert ctl.received() == [("/moire/mode", [4])]
@@ -133,7 +144,7 @@ def test_sync_resends_everything(rig, ctl):
 
     assert osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 51
+    assert len(dict(ctl.received())) == 52
 
 
 def test_preset_names_are_sent_when_presets_change_and_on_sync(rig, ctl, tmp_path):
@@ -227,4 +238,4 @@ def test_sync_request_is_answered_even_when_the_device_is_not_a_target(rig, ctl)
 
     osc.handle("/moire/sync", [], sender="127.0.0.1")
 
-    assert len(dict(ctl.received())) == 51
+    assert len(dict(ctl.received())) == 52

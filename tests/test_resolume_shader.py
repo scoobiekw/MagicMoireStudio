@@ -34,6 +34,7 @@ uniform float Angle;
 uniform float OffsetX;
 uniform float OffsetY;
 uniform vec3 Color;
+uniform float Opacity;
 uniform float Blend;
 uniform float Zoom;
 uniform float Curl;
@@ -77,7 +78,7 @@ def draw(gpu, width, height, **params):
     fbo = ctx.simple_framebuffer((width, height), components=4, dtype="f4")
     fbo.use()
     fbo.clear()
-    values = {"resolution": (float(width), float(height)), "Color": (1.0, 1.0, 1.0), "Blend": 0.0,
+    values = {"resolution": (float(width), float(height)), "Color": (1.0, 1.0, 1.0), "Opacity": 1.0, "Blend": 0.0,
               "Rotation": 0.0, "OffsetX": 0.0, "OffsetY": 0.0, "Zoom": 1.0, "Bend": 1.0, **params}
     for name, v in values.items():
         if name in prog:

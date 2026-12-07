@@ -7,7 +7,8 @@
 // MoireField.glsl, which CMake puts in front of this file; the FFGL quickstart prepends its
 // header before that: #version 410 core, out vec4 fragColor, uniform vec2 resolution,
 // in vec2 i_uv, uniform sampler2D inputTexture, and one uniform per parameter: Pattern,
-// Spacing, Weight, Count, Spin, Angle, OffsetX, OffsetY, Color (vec3), Blend, Zoom, Curl.
+// Spacing, Weight, Count, Spin, Angle, OffsetX, OffsetY, Color (vec3), Blend, Zoom, Curl,
+// Opacity (the app's colour alpha: it scales the lines' coverage before blending).
 // Rotation (radians, Angle + accumulated Spin) and Bend (the spirals' curl, -1..1, eased
 // as the app's blend.bend_at does) are set by the plugin each frame.
 
@@ -23,7 +24,7 @@ void main()
     vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);    // undo the clockwise turn
     float ref = max(resolution.x, resolution.y);
     Field f = patternField(int(Pattern + 0.5), q / Zoom, Spacing, floor(Count + 0.5), ref, Bend);
-    float lines = shade(fieldSD(f, Weight, Spacing * Zoom, 0.0), 0, 0.0);
+    float lines = shade(fieldSD(f, Weight, Spacing * Zoom, 0.0), 0, 0.0) * Opacity;
 
     vec4 clip = texture(inputTexture, i_uv);                 // straight colour and alpha
     vec4 m = blendLayers(clip.rgb, clip.a, Color, lines, int(Blend + 0.5));

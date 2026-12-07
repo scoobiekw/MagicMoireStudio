@@ -67,13 +67,20 @@
   /* the preview square; the canvas inside keeps the output's aspect ratio (letterboxed) */
   .canvas-wrap { position:relative; width:min(100%, calc(100vh - 240px)); aspect-ratio:1; border-radius:6px; overflow:hidden; border:1px solid var(--line);
                  display:flex; align-items:center; justify-content:center; background:#0b0c0e; }
-  #view.transparent { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
-  #view.white { background:#fff; }
-  #view.black { background:#000; }
+  /* behind the picture: a checkerboard, seen wherever the output is see-through */
+  #view { background: repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/24px 24px; }
   .sizeRow { display:flex; gap:6px; align-items:center; margin-top:6px; }
   .sizeRow select { flex:1; }
-  input[type=color] { width:52px; height:30px; padding:2px; cursor:pointer; }
-  .row .hex { flex:1; color:var(--dim); font-family:ui-monospace, Consolas, monospace; }
+  input[type=color] { width:44px; height:30px; padding:2px; cursor:pointer; flex:none; }
+  /* an RGBA colour: picker, opacity, hex code, and a swatch of the result over a checkerboard */
+  .rgba { display:flex; gap:6px; align-items:center; flex:1; min-width:0; }
+  .rgba .alpha { flex:1; min-width:40px; }
+  .rgba .hex { width:92px; flex:none; font-family:ui-monospace, Consolas, monospace; }
+  .rgba .chip { flex:none; width:22px; height:22px; border-radius:4px; border:1px solid var(--line);
+                background:repeating-conic-gradient(#cfcfcf 0 25%, #f4f4f4 0 50%) 0 0/10px 10px; overflow:hidden; }
+  .rgba .chip > i { display:block; width:100%; height:100%; }
+  .bgQuick { display:flex; gap:6px; margin-top:6px; }
+  .bgQuick button { flex:1; padding:4px 6px; }
   canvas { width:100%; height:100%; display:block; }
   .note { color:var(--warn); font-size:12px; margin-top:4px; }
   .transport { display:flex; gap:8px; align-items:center; width:min(100%, calc(100vh - 240px)); }
@@ -121,7 +128,7 @@
   <fieldset data-box="preview">
     <legend><span class="grip" title="Drag to move this pane">&#8942;&#8942;</span><button type="button" class="fold" aria-expanded="true">Preview</button></legend>
     <div class="boxBody stage">
-      <div class="canvas-wrap" id="wrap"><canvas id="view" class="transparent" width="720" height="720"></canvas></div>
+      <div class="canvas-wrap" id="wrap"><canvas id="view" width="720" height="720"></canvas></div>
       <div class="transport">
         <button id="play">Pause</button>
         <input type="range" id="scrub" min="0" max="1" step="0.0001" value="0">
@@ -136,11 +143,10 @@
       <label>Blend (B over A)</label>
       <select id="mode"></select>
       <label>Background</label>
-      <select id="background">
-        <option value="transparent">Transparent (alpha)</option>
-        <option value="white">White</option>
-        <option value="black">Black</option>
-      </select>
+      <div class="row" id="background"></div>
+      <div class="bgQuick">
+        <button type="button" data-bg="#00000000">Transparent</button><button type="button" data-bg="#ffffff">White</button><button type="button" data-bg="#000000">Black</button>
+      </div>
     </div>
   </fieldset>
 
@@ -328,6 +334,40 @@ function slider(id, label, step, value) {
     <button class="reset" data-reset="${id}" title="Reset to default (or double-click the slider)">↺</button></div>`;
 }
 
+// ---------------------------------------------------------------- colours
+// Colours are RGBA: '#rrggbb', or '#rrggbbaa' below full opacity (blend.parse_color). A layer
+// colour's alpha draws the layer that much fainter; the background's is how much it covers.
+function normColor(v, fallback) {
+  const m = /^#?([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(v).trim());
+  if (!m) return fallback;
+  const a = (m[2] || "ff").toLowerCase();
+  return "#" + m[1].toLowerCase() + (a === "ff" ? "" : a);
+}
+const hexRgba = h => { h = normColor(h, "#000000") + "ff"; return [1, 3, 5, 7].map(i => parseInt(h.slice(i, i + 2), 16) / 255); };
+// The system's colour picker has no alpha: it sits beside an opacity slider and the hex code
+// (which takes '#rrggbbaa' too), all kept in step. onChange(colour) on every change by hand.
+function rgbaInput(host, value, onChange) {
+  host.classList.add("rgba");
+  host.innerHTML = `<input type="color" title="Colour"><input type="range" class="alpha" min="0" max="255" step="1" title="Opacity">
+    <input type="text" class="hex" spellcheck="false" title="Hex: #rrggbb, or #rrggbbaa with opacity"><span class="chip"><i></i></span>`;
+  const [pick, alpha, hex] = host.querySelectorAll("input"), chip = host.querySelector(".chip > i");
+  let cur;
+  const show = c => {
+    cur = c;
+    const [r, g, b, a] = hexRgba(c);
+    pick.value = c.slice(0, 7); alpha.value = Math.round(a * 255);
+    if (document.activeElement !== hex) hex.value = c;
+    chip.style.background = `rgba(${r * 255},${g * 255},${b * 255},${a})`;
+  };
+  const changed = c => { if (c && c !== cur) { show(c); onChange(c); } };
+  const fromParts = () => normColor(pick.value + Number(alpha.value).toString(16).padStart(2, "0"), cur);
+  pick.addEventListener("input", () => changed(fromParts()));
+  alpha.addEventListener("input", () => changed(fromParts()));
+  hex.addEventListener("change", () => { changed(normColor(hex.value, null)); hex.value = cur; });
+  show(normColor(value, "#000000"));
+  return { set: c => show(normColor(c, cur)), get value() { return cur; } };
+}
+
 // ---------------------------------------------------------------- layers
 function buildLayer(L, idx, host) {
   const opts = Object.entries(PATTERNS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
@@ -336,8 +376,7 @@ function buildLayer(L, idx, host) {
       <div class="offNote">Layer ${"AB"[idx]} is hidden. Only layer A is shown, rendered and sent live, and the loop length comes from layer A alone.</div>` : ""}
     <div class="layerBody">
     <label>Pattern</label><select data-k="kind">${opts}</select>
-    <label>Colour</label><div class="row">
-      <input type="color" data-k="color" value="${L.color}"><span class="hex" data-hex>${L.color}</span>
+    <label>Colour</label><div class="row"><div class="rgba" data-color></div>
       <button class="reset" data-reset="color" title="Reset to default">↺</button></div>
     ${slider("period", "Spacing (px at output size)", 1, L.period)}
     ${slider("zoom", "Zoom (× the whole pattern)", 0.01, L.zoom)}
@@ -392,8 +431,9 @@ function buildLayer(L, idx, host) {
   };
   const syncInputs = k => {
     box.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = L[k]; });
-    if (k === "color") box.querySelector("[data-hex]").textContent = L.color;
+    if (k === "color") colour.set(L.color);
   };
+  const colour = rgbaInput(box.querySelector("[data-color]"), L.color, v => set("color", v));
 
   const onBox = box.querySelector("[data-on]");
   const setOn = on => {
@@ -406,7 +446,7 @@ function buildLayer(L, idx, host) {
   if (onBox) onBox.addEventListener("change", () => setOn(onBox.checked));
   box.addEventListener("input", e => {
     const k = e.target.dataset.k; if (!k) return;
-    if (k === "kind" || k === "color" || k === "curl") return set(k, e.target.value);
+    if (k === "kind" || k === "curl") return set(k, e.target.value);
     const v = parseFloat(e.target.value);
     if (!Number.isNaN(v)) set(k, v);
   });
@@ -472,10 +512,11 @@ function payloadLayers() {
 }
 
 // ------------------------------------------------- state sync with the server
-const GLOBALS = ["mode", "background", "codec", "duration_mode", "width", "height", "fps", "duration", "max_loop"];
+const GLOBALS = ["mode", "codec", "duration_mode", "width", "height", "fps", "duration", "max_loop"];   // and background
 function collectState(sync) {
   const s = { layers: payloadLayers(), enabled: $("spoutOn").checked, name: $("spoutName").value, flip: $("spoutFlip").checked };
-  for (const id of GLOBALS) s[id] = ["mode", "background", "codec", "duration_mode"].includes(id) ? $(id).value : parseFloat($(id).value);
+  for (const id of GLOBALS) s[id] = ["mode", "codec", "duration_mode"].includes(id) ? $(id).value : parseFloat($(id).value);
+  s.background = background.value;
   if (sync) { s.t = clock(); s.playing = playing; }
   return s;
 }
@@ -511,7 +552,7 @@ function applyRemote(s, adoptTime) {
       if (id === "fps" && ![...$("fps").options].some(o => o.value === v)) $("fps").add(new Option(v, v));
       if ($(id).value !== v) $(id).value = v;
     }
-    $("view").className = s.background;
+    background.set(s.background);
     renderLabel();
     canvasChanged();
     $("spoutOn").checked = s.enabled; $("spoutName").value = s.name; $("spoutFlip").checked = s.flip;
@@ -599,8 +640,6 @@ async function listen() {
 const gl = $("view").getContext("webgl2", { premultipliedAlpha: false, antialias: false });
 let prog = null;
 const U = {};
-const BG = { white: [1, 1, 1], black: [0, 0, 0] };
-const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 async function initGL() {
   if (!gl) { setStatus("This browser has no WebGL 2, so the preview can't be shown. Renders and live output still work.", true); return; }
   const frag = await fetch("/api/shader").then(r => r.text());
@@ -619,7 +658,7 @@ void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Positio
   gl.useProgram(p);
   for (const sfx of "AB")
     for (const n of ["kind", "period", "duty", "count", "zoom", "bend", "off", "ang", "col"]) U[n + sfx] = gl.getUniformLocation(p, n + sfx);
-  for (const n of ["ref", "R", "mode", "hasB", "bgOn", "bgCol"]) U[n] = gl.getUniformLocation(p, n);
+  for (const n of ["ref", "R", "mode", "hasB", "bg"]) U[n] = gl.getUniformLocation(p, n);
   gl.bindVertexArray(gl.createVertexArray());
   prog = p;
 }
@@ -648,7 +687,7 @@ function draw() {
         gl.uniform1f(U["bend" + sfx], bendAt(L, t) * curlReach(L, PREVIEW / s));
         gl.uniform2f(U["off" + sfx], L.x * s, L.y * s);
         gl.uniform1f(U["ang" + sfx], (layerTurn(L, t) % 360) * Math.PI / 180);
-        gl.uniform3fv(U["col" + sfx], hexRgb(L.color || "#000000"));
+        gl.uniform4fv(U["col" + sfx], hexRgba(L.color || "#000000"));
       };
       setLayer(A, "A");
       setLayer(B || A, "B");
@@ -656,9 +695,7 @@ function draw() {
       gl.uniform2f(U.R, pw, ph);
       gl.uniform1i(U.mode, Math.max(0, CFG.choices.mode.indexOf($("mode").value)));
       gl.uniform1i(U.hasB, hasB ? 1 : 0);
-      const bg = BG[$("background").value];
-      gl.uniform1i(U.bgOn, bg ? 1 : 0);
-      gl.uniform3fv(U.bgCol, bg || [0, 0, 0]);
+      gl.uniform4fv(U.bg, hexRgba(background.value));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
@@ -667,7 +704,8 @@ function draw() {
 // ---------------------------------------------------------------- controls
 $("play").onclick = () => { clock(); playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; pushState(true); };
 $("scrub").oninput = e => { playing = false; $("play").textContent = "Play"; t = e.target.value * (loopT || parseFloat($("duration").value) || 10); pushState(true); };
-$("background").addEventListener("change", e => { $("view").className = e.target.value; });
+const background = rgbaInput($("background"), "#00000000", () => pushState());
+document.querySelectorAll("[data-bg]").forEach(b => b.addEventListener("click", () => { background.set(b.dataset.bg); pushState(); }));
 $("width").addEventListener("change", canvasChanged);
 $("height").addEventListener("change", canvasChanged);
 $("codec").addEventListener("change", sizeNote);

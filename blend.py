@@ -18,6 +18,12 @@ styles, palettes and rates are its own, not the app's.
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the
 layers overlap, then the result is composited source-over.
+
+Colours are RGBA ('#rrggbb', or '#rrggbbaa' below full alpha). A layer colour's alpha
+scales its coverage before blending, so a line at 50% is drawn as a line half as opaque
+would be, in every mode. The background is a colour the blended layers are laid over,
+source-over: alpha 0 is a transparent output, 1 an opaque one (the old names
+transparent / white / black are #00000000 / #ffffff / #000000).
 """
 import math
 import os
@@ -36,7 +42,8 @@ MODE_LABELS = {
 }
 MODE_ALIASES = {"union": "alpha", "normal": "alpha", "over": "alpha", "plus": "add",
                 "diff": "difference", "difference_inv": "difference_inverted", "inverted": "difference_inverted"}
-BACKGROUNDS = {"transparent": None, "white": (1.0, 1.0, 1.0), "black": (0.0, 0.0, 0.0)}
+# The background's old names, in their old order (OSC index 0-2, feedback), and their colours.
+BACKGROUNDS = {"transparent": "#00000000", "white": "#ffffff", "black": "#000000"}
 
 # Spiral curl (#11): which way the spiral arms bend going out from the centre, as a bend
 # from -1 to 1 the spiral patterns multiply their radius term by. +1 bends them clockwise
@@ -131,18 +138,43 @@ def layer_turn(L, t):
     return float(L.get("angle", 0)) + float(L.get("phase", 0)) + float(L["spin"]) * t + spin_lag(L, t)
 
 
-_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
 
 
 def parse_color(v, default="#000000"):
-    """'#rrggbb' / 'rrggbb' -> normalised '#rrggbb' (or default)."""
+    """'#rrggbb' / '#rrggbbaa' (with or without the #) -> normalised '#rrggbb', or '#rrggbbaa'
+    when alpha is below ff (or default)."""
     m = _HEX.match(str(v).strip()) if v is not None else None
-    return "#" + m.group(1).lower() if m else default
+    if not m:
+        return default
+    alpha = (m.group(2) or "ff").lower()
+    return "#" + m.group(1).lower() + ("" if alpha == "ff" else alpha)
 
 
-def hex_rgb(h):
-    h = parse_color(h)
-    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+def rgba_color(values):
+    """r, g, b (, a) numbers -> a colour: 0..1, or 0..255 if any of r, g, b is above 1."""
+    v = [float(x) for x in values]
+    if len(v) not in (3, 4):
+        return None
+    if any(x > 1 for x in v[:3]):
+        v = [x / 255 for x in v[:3]] + v[3:]
+    return parse_color("".join(f"{round(max(0.0, min(1.0, x)) * 255):02x}" for x in v), None)
+
+
+def hex_rgba(h, default="#000000"):
+    """A colour as r, g, b, a in 0..1."""
+    h = parse_color(h, default)
+    return tuple(int((h + "ff")[i:i + 2], 16) / 255.0 for i in (1, 3, 5, 7))
+
+
+def background_color(v):
+    """A background: one of its old names, or a colour. Normalised, or None."""
+    return BACKGROUNDS.get(str(v).strip().lower()) or parse_color(v, None)
+
+
+def opaque(background):
+    """True when the background hides everything behind it (renders need no alpha channel)."""
+    return hex_rgba(background_color(background) or "#00000000")[3] >= 1.0
 
 
 def mode_name(v):
@@ -174,10 +206,9 @@ uniform float angB;
 uniform vec2 R;          // frame width, height in px
 uniform int mode;        // index into MODES
 uniform int hasB;
-uniform vec3 colA;
-uniform vec3 colB;
-uniform int bgOn;        // 0 = transparent output
-uniform vec3 bgCol;
+uniform vec4 colA;       // straight colour; alpha scales the layer's coverage
+uniform vec4 colB;
+uniform vec4 bg;         // the background, laid under everything (alpha 0: transparent)
 out vec4 color;
 
 float cover(int kind, float P, float duty, float n, float zoom, float bend, vec2 off, float ang, vec2 p) {
@@ -191,13 +222,12 @@ float cover(int kind, float P, float duty, float n, float zoom, float bend, vec2
 void main() {
     // image coordinates: origin at frame centre, y pointing down
     vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y) - R * 0.5;
-    float aa = cover(kindA, periodA, dutyA, countA, zoomA, bendA, offA, angA, p);
-    vec4 m = vec4(colA * aa, aa);
-    if (hasB == 1) m = blendLayers(colA, aa, colB, cover(kindB, periodB, dutyB, countB, zoomB, bendB, offB, angB, p), mode);
-    vec3 prem = m.rgb;
-    float a = m.a;
-    if (bgOn == 1) color = vec4(prem + (1.0 - a) * bgCol, 1.0);
-    else color = vec4(a > 0.0 ? prem / a : vec3(0.0), a);
+    float aa = cover(kindA, periodA, dutyA, countA, zoomA, bendA, offA, angA, p) * colA.a;
+    vec4 m = vec4(colA.rgb * aa, aa);
+    if (hasB == 1) m = blendLayers(colA.rgb, aa, colB.rgb, cover(kindB, periodB, dutyB, countB, zoomB, bendB, offB, angB, p) * colB.a, mode);
+    float a = m.a + bg.a * (1.0 - m.a);                       // over the background
+    vec3 prem = m.rgb + (1.0 - m.a) * bg.a * bg.rgb;
+    color = vec4(a > 0.0 ? prem / a : vec3(0.0), a);
 }
 """
 
@@ -224,7 +254,6 @@ def uniforms(state, layers, kinds, scale=1.0, t=None):
     for a spiral curl part way through a change (None: settled, as renders draw it)."""
     A = layers[0]
     B = layers[1] if len(layers) > 1 else A
-    bg = BACKGROUNDS.get(state.get("background", "transparent"))
     shape = {"ref": max(float(state.get("width", 1)), float(state.get("height", 1))) * scale}
     for sfx, L in (("A", A), ("B", B)):
         shape.update({"kind" + sfx: kinds.index(L["kind"]), "period" + sfx: float(L["period"]) * scale,
@@ -233,10 +262,9 @@ def uniforms(state, layers, kinds, scale=1.0, t=None):
     return {
         **shape,
         "mode": MODES.index(mode_name(state.get("mode", "alpha")) or "alpha"),
-        "colA": hex_rgb(A.get("color")),
-        "colB": hex_rgb(B.get("color")),
-        "bgOn": 0 if bg is None else 1,
-        "bgCol": bg or (0.0, 0.0, 0.0),
+        "colA": hex_rgba(A.get("color")),
+        "colB": hex_rgba(B.get("color")),
+        "bg": hex_rgba(background_color(state.get("background", "transparent")) or "#00000000"),
     }
 
 
@@ -245,14 +273,15 @@ def blend_np(aa, ab, col_a, col_b, mode, background="transparent"):
     """aa, ab: coverage arrays (0..1, ab may be None). Returns uint8 RGBA, or RGB
     when the background is opaque. Mirrors the shader exactly."""
     m = mode_name(mode) or "alpha"
-    ca = np.asarray(hex_rgb(col_a), np.float32)
-    cb = np.asarray(hex_rgb(col_b), np.float32)
-    aa = aa.astype(np.float32)[..., None]
+    *ca, alpha_a = hex_rgba(col_a)
+    *cb, alpha_b = hex_rgba(col_b)
+    ca, cb = np.asarray(ca, np.float32), np.asarray(cb, np.float32)
+    aa = aa.astype(np.float32)[..., None] * alpha_a
     if ab is None:
         a = aa
         prem = ca * aa
     else:
-        ab = ab.astype(np.float32)[..., None]
+        ab = ab.astype(np.float32)[..., None] * alpha_b
         if m == "xor":
             a = aa * (1 - ab) + ab * (1 - aa)
             prem = ca * aa * (1 - ab) + cb * ab * (1 - aa)
@@ -265,10 +294,11 @@ def blend_np(aa, ab, col_a, col_b, mode, background="transparent"):
             cr = (1 - aa) * cb + aa * bl
             prem = ab * cr + (1 - ab) * aa * ca
             a = ab + aa * (1 - ab)
-    bg = BACKGROUNDS.get(background)
-    if bg is not None:
-        rgb = prem + (1 - a) * np.asarray(bg, np.float32)
-        return (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
+    *bg, bg_a = hex_rgba(background_color(background) or "#00000000")
+    prem = prem + (1 - a) * bg_a * np.asarray(bg, np.float32)     # over the background
+    a = a + bg_a * (1 - a)
+    if bg_a >= 1.0:
+        return (np.clip(prem, 0, 1) * 255 + 0.5).astype(np.uint8)
     with np.errstate(invalid="ignore", divide="ignore"):
         rgb = np.where(a > 0, prem / np.maximum(a, 1e-8), 0.0)
     out = np.concatenate([np.clip(rgb, 0, 1), np.clip(a, 0, 1)], axis=-1)

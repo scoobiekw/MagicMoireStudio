@@ -384,7 +384,7 @@ def run_render(params):
         nframes = max(1, round(T * fps))
 
         os.makedirs(render_dir(), exist_ok=True)
-        alpha = bg == "transparent"
+        alpha = not opaque(bg)          # any see-through background keeps an alpha channel
         if codec == "png":   # numbered PNG frames in a folder of their own
             out = _unique_path(_base_name(layers), "")
             os.makedirs(out)
@@ -473,7 +473,7 @@ def start_render(params):
 
 
 # ------------------------------------------------- shared state, OSC, updates ---
-from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, TRAIL_TURNS, blend_np, curl_at, fragment_shader
+from blend import CURL_LABELS, CURL_SECONDS, CURLED, MODE_LABELS, TRAIL_TURNS, blend_np, curl_at, fragment_shader, opaque
 from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, StateFile, StateStore, config_dir
 from osc_control import OscControl
 from osc_feedback import OscFeedback

@@ -89,6 +89,11 @@ def test_parameter_names_read_as_osc_paths(host):
     assert [host.name(i) for i in range(len(NAMES))] == NAMES
 
 
+def test_look_colour_says_which_palettes_use_it(host):
+    assert [host.display(PARAM[n]) for n in ("look_color", "look_color_green", "look_color_blue")] == [
+        "Look Color red (Solid, Tinted)", "Look Color green (Solid, Tinted)", "Look Color blue (Solid, Tinted)"]
+
+
 def test_parameters_sit_in_groups_named_like_their_prefix(host):
     groups = {"a": "Carrier A", "b": "Carrier B", "mix": "Mix", "motion": "Motion", "look": "Look"}
     assert [host.group(i) for i in range(len(NAMES))] == [groups[n.split("_")[0]] for n in NAMES]

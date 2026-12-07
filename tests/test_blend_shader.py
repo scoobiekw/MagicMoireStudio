@@ -72,9 +72,14 @@ def state(mode="difference", background="black", **b):
 
 
 @pytest.mark.parametrize("mode", blend.MODES)
-@pytest.mark.parametrize("background", ["black", "white", "transparent"])
-def test_live_output_matches_the_renders(gpu, mode, background):
+@pytest.mark.parametrize("background, alpha_a, alpha_b", [
+    ("black", "", ""), ("white", "", ""), ("transparent", "", ""),
+    ("#3366ff80", "", ""), ("black", "c0", "60"), ("transparent", "", "80"),   # RGBA colours
+])
+def test_live_output_matches_the_renders(gpu, mode, background, alpha_a, alpha_b):
     st = state(mode, background)
+    st["layers"][0]["color"] += alpha_a
+    st["layers"][1]["color"] += alpha_b
     got = gpu_frame(gpu, st, 1.5).astype(np.float32)
     want = app_frame(st, 1.5).astype(np.float32)
     if want.shape[2] == 3:

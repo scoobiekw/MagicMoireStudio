@@ -138,12 +138,14 @@ public:
 		Add( cycles, "Colour cycles", "Look" );
 		colorDrift = ParamRange::Create( "look_drift", 0.0f, { -2.0f, 2.0f } );
 		Add( colorDrift, "Colour drift", "Look" );
-		// Colour as three params the quickstart would send as one vec3 (white by default)
+		// Colour as three params the quickstart would send as one vec3 (white by default). Only
+		// the Solid colour and Tinted palettes use it, so the labels say so.
 		color[ 0 ] = Param::Create( "look_color", FF_TYPE_RED, 1.0f );
 		color[ 1 ] = Param::Create( "look_color_green", FF_TYPE_GREEN, 1.0f );
 		color[ 2 ] = Param::Create( "look_color_blue", FF_TYPE_BLUE, 1.0f );
-		for( auto& c : color )
-			Add( c, nullptr, "Look" );
+		Add( color[ 0 ], "Look Color red (Solid, Tinted)", "Look" );
+		Add( color[ 1 ], "Look Color green (Solid, Tinted)", "Look" );
+		Add( color[ 2 ], "Look Color blue (Solid, Tinted)", "Look" );
 		background = ParamOption::Create( "look_bg", { { "Transparent", 0 }, { "Black", 1 }, { "White", 2 } } );
 		Add( background, "Background", "Look" );
 

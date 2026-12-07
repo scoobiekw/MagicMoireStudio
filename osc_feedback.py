@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 
 from app_state import CHOICES, layer_ranges
-from blend import CURLS
+from blend import BACKGROUNDS, CURLS, background_color
 from osc_control import LAYER_ALIASES, PARAM_ALIASES, build_message
 
 LAYER_NAMES = ("a", "b")
@@ -54,8 +54,11 @@ def state_messages(state, pattern_keys):
             addr = f"{p}/{KEY_ADDR.get(key, key)}"
             out[addr] = [int(v) if key == "count" else float(v)]
             out[f"{addr}/norm"] = [(float(v) - lo) / (hi - lo)]
-    for key in ("mode", "background"):
-        out[f"/moire/{key}"] = [CHOICES[key].index(state[key])]
+    out["/moire/mode"] = [CHOICES["mode"].index(state["mode"])]
+    names = [background_color(n) for n in BACKGROUNDS]       # transparent, white, black: 0-2, as before
+    if state["background"] in names:
+        out["/moire/background"] = [names.index(state["background"])]
+    out["/moire/background/color"] = [state["background"]]
     out["/moire/play"] = [int(bool(state["playing"]))]
     out["/moire/live"] = [int(bool(state["enabled"]))]
     out["/moire/live/flip"] = [int(bool(state["flip"]))]
@@ -81,6 +84,8 @@ def value_address(addr):
         return f"/moire/{LAYER_NAMES[LAYER_ALIASES[parts[1]]]}/{KEY_ADDR.get(key, key)}"
     if parts[1] in GLOBAL_VALUES and len(parts) == 2:
         return f"/moire/{parts[1]}"
+    if parts[1:] == ["background", "color"]:
+        return "/moire/background/color"
     if parts[1] == "live" and len(parts) <= 3:
         return "/" + "/".join(parts)
     return None
