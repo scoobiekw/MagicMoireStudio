@@ -373,6 +373,15 @@ def test_config_says_where_other_devices_find_the_page_and_whether_this_is_one(a
     assert json.loads(from_other_device(app, "/api/config")[1])["local"] is False
 
 
+def test_opening_in_the_browser_instead_of_the_app_window_is_a_setting_of_the_computer(app):
+    assert app("/api/config")["settings"]["open_in_browser"] is False
+    app("/api/settings", {"open_in_browser": True})
+    assert app("/api/config")["settings"]["open_in_browser"] is True
+    app("/api/settings", {"remote_control": True})
+    assert from_other_device(app, "/api/settings", {"open_in_browser": False})[0] == 403
+    assert app("/api/config")["settings"]["open_in_browser"] is True
+
+
 def test_viewer_page_is_the_same_page_in_viewer_mode(app):
     with urllib.request.urlopen(app.base + "/view", timeout=10) as r:
         viewer = r.read().decode()

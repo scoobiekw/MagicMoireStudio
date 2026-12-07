@@ -33,7 +33,8 @@ APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__
 PORT = int(os.environ.get("PORT", 8765))
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
-if sys.stdout is None:  # windowed app builds have no console
+WINDOWED = sys.stdout is None  # windowed app builds have no console: output goes to log.txt
+if WINDOWED:
     sys.stdout = sys.stderr = open(os.devnull, "w")
 
 
@@ -478,6 +479,8 @@ from app_state import APP_VERSION, CHOICES, DEFAULT_LAYERS, RANGES, Settings, St
 from osc_control import OscControl
 from osc_feedback import OscFeedback
 from updater import Updater
+import app_window
+from app_window import launch_mode
 from presets import KINDS, MissingPreset, PresetStore
 
 settings = Settings()
@@ -723,6 +726,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if WINDOWED:  # what a console would have shown, for when something goes wrong
+        try:
+            sys.stdout = sys.stderr = open(os.path.join(config_dir(), "log.txt"), "w", encoding="utf-8", buffering=1)
+        except OSError:
+            pass
     Updater.cleanup_old()
     configure_feedback(settings.data)
     if settings.data["osc_enabled"]:
@@ -747,11 +755,29 @@ if __name__ == "__main__":
     print(f"Magic Moire Studio {APP_VERSION}, serving {HERE}")
     print(f"Live output: {LIVE_BACKEND}" + (f" ({LIVE_ERROR})" if LIVE_ERROR else ""))
     print("OSC: " + (f"UDP port {osc.port}" if osc.port else (osc.error or "off")))
-    print("Use the Quit button in the page, or close this window, to quit.", flush=True)
-    if "--no-browser" not in sys.argv and os.environ.get("MOIRE_NO_BROWSER") != "1":
-        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    mode = launch_mode(sys.argv, os.environ, settings.data["open_in_browser"])
+    print("Close the app window, or use Quit in the page, to quit." if mode == "window" else
+          "Use the Quit button in the page, or close this window, to quit.", flush=True)
+    stopped = threading.Event()
+
+    def serve():
+        try:
+            srv.serve_forever()
+        finally:
+            stopped.set()
+
+    def stop():  # from another thread than serve(): shutdown() waits for serve_forever to end
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
     try:
-        srv.serve_forever()
+        if mode == "window" and app_window.run(url, stopped, stop, config_dir()):
+            srv.shutdown()
+        else:
+            if mode != "none":
+                threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+            while not stopped.wait(0.5):  # a timeout, so Ctrl+C still works
+                pass
     except KeyboardInterrupt:
         pass
     finally:

@@ -23,15 +23,15 @@ echo "==> Setting up build environment (.venv-mac)"
 "$PY" -m venv .venv-mac
 source .venv-mac/bin/activate
 python -m pip install --upgrade pip >/dev/null
-python -m pip install numpy pillow moderngl glcontext "syphon-python[numpy]" pyinstaller
+python -m pip install numpy pillow moderngl glcontext "syphon-python[numpy]" pywebview pyinstaller
 
 if [ -n "${SKIP_GL_CHECK:-}" ]; then
   echo "==> Skipping the OpenGL and Syphon check"
-  python -c 'import moderngl, syphon; print("moderngl and syphon import OK")'
+  python -c 'import moderngl, syphon, webview; print("moderngl, syphon and webview import OK")'
 else
-echo "==> Checking OpenGL and Syphon"
+echo "==> Checking OpenGL, Syphon and the app window"
 python - <<'EOF'
-import moderngl, syphon
+import moderngl, syphon, webview
 ctx = moderngl.create_standalone_context(require=330)
 print("OpenGL:", ctx.info["GL_RENDERER"], ctx.info["GL_VERSION"])
 ctx.release()
@@ -45,8 +45,8 @@ COMMON=(--noconfirm --windowed
         --osx-bundle-identifier com.magicmoirestudio.app
         --icon icon.icns
         --add-data "index.html:." --add-data "resolume/MoireField.glsl:resolume"
-        --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets
-        --collect-all syphon --collect-all moderngl --collect-all glcontext
+        --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets --hidden-import app_window
+        --collect-all syphon --collect-all moderngl --collect-all glcontext --collect-all webview
         --exclude-module tkinter --exclude-module matplotlib
         --exclude-module scipy --exclude-module pandas)
 

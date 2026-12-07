@@ -311,6 +311,7 @@ DEFAULT_SETTINGS = {
     "check_updates": True,
     "render_dir": "",                # blank: the default renders folder
     "remote_control": False,         # other devices on the network may open the page and control
+    "open_in_browser": False,        # show the page in the browser rather than the app's own window
 }
 
 

@@ -208,6 +208,11 @@
         <details><summary>OSC addresses</summary><div class="info addr" id="oscAddr"></div></details>
     </section>
     <section>
+      <h2>App window</h2>
+        <label class="check"><input type="checkbox" id="browserOn"> Open in the web browser instead of the app's own window</label>
+        <div class="info">From the next start. <a href="/" target="_blank" rel="noopener">Open this page in your browser</a> to have it in a tab as well.</div>
+    </section>
+    <section>
       <h2>Network control</h2>
         <label class="check"><input type="checkbox" id="remoteOn"> Allow control from other devices on this network</label>
         <div class="info" id="remoteInfo">…</div>
@@ -797,7 +802,7 @@ $("cancel").onclick = () => fetch("/api/cancel", { method: "POST" });
 $("quit").onclick = async () => {
   if (!confirm("Quit Magic Moire Studio? Any render in progress and the live output will stop.")) return;
   await fetch("/api/quit", { method: "POST" }).catch(() => {});
-  document.body.innerHTML = '<p style="padding:40px;font-size:16px">Magic Moire Studio has quit. You can close this tab.</p>';
+  document.body.innerHTML = '<p style="padding:40px;font-size:16px">Magic Moire Studio has quit. You can close this page.</p>';
 };
 
 const renderLabel = () => { $("render").textContent = $("codec").value === "png" ? "Render PNG frames" : "Render MOV"; };
@@ -880,7 +885,7 @@ $("oscPort").onchange = () => saveSettings({ osc_enabled: $("oscOn").checked, os
 // Once it's on, a phone or iPad on the same network opens this page at one of CFG.remote_urls.
 // There the computer's own settings, folders, updates and Quit are greyed out: the server refuses
 // them from another device (LOCAL_ONLY in moire_studio.py).
-const LOCAL_ONLY_IDS = ["remoteOn", "oscOn", "oscPort", "fbOn", "fbHost", "fbPort", "fbReply", "fbEcho",
+const LOCAL_ONLY_IDS = ["browserOn", "remoteOn", "oscOn", "oscPort", "fbOn", "fbHost", "fbPort", "fbReply", "fbEcho",
   "renderDir", "chooseDir", "openFolder", "updCheck", "updInstall", "updSource", "updAuto", "updSave", "quit"];
 function showRemote() {
   const on = CFG.settings.remote_control, urls = CFG.remote_urls;
@@ -892,6 +897,7 @@ function showRemote() {
     + "<br>Anyone on this network can then control the app. If the device can't connect, let Magic Moire Studio through the firewall on private networks.";
 }
 $("remoteOn").onchange = async () => { await saveSettings({ remote_control: $("remoteOn").checked }); showRemote(); };
+$("browserOn").onchange = () => saveSettings({ open_in_browser: $("browserOn").checked });
 
 // ---------------------------------------------------------------- updates
 function esc(s) { return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -1176,7 +1182,7 @@ function viewer() {
   $("fbPort").value = CFG.settings.osc_feedback_port; $("fbReply").checked = CFG.settings.osc_feedback_reply;
   $("fbEcho").checked = CFG.settings.osc_feedback_echo;
   $("updSource").value = CFG.settings.update_source; $("updAuto").checked = CFG.settings.check_updates;
-  $("renderDir").value = CFG.render_dir;
+  $("renderDir").value = CFG.render_dir; $("browserOn").checked = CFG.settings.open_in_browser;
   showRemote();
   if (!CFG.local) for (const id of LOCAL_ONLY_IDS) { $(id).disabled = true; $(id).title = "Only on the computer running Magic Moire Studio"; }
   for (const m of CFG.choices.mode) $("mode").add(new Option(CFG.mode_labels[m] || m, m));
