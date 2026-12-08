@@ -15,8 +15,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())   # importing the app reads settings
 
-moderngl = pytest.importorskip("moderngl")
+pytest.importorskip("moderngl")
 import blend  # noqa: E402
+from gl_context import standalone_context  # noqa: E402
 import moire_studio  # noqa: E402
 from live_output import layer_angle  # noqa: E402
 
@@ -25,10 +26,7 @@ KINDS = list(moire_studio.PATTERNS)
 
 @pytest.fixture(scope="module")
 def gpu():
-    try:
-        ctx = moderngl.create_standalone_context(require=330)
-    except Exception as e:
-        pytest.skip(f"no OpenGL 3.3 context: {e}")
+    ctx = standalone_context(330)
     prog = ctx.program(vertex_shader=blend.VERTEX_GL, fragment_shader=blend.fragment_shader(webgl=False))
     yield ctx, prog, ctx.vertex_array(prog, [])
     ctx.release()
