@@ -11,7 +11,7 @@ if not defined PYTHON set PYTHON=py -3.12
 %PYTHON% -m pip install numpy pillow moderngl glcontext glfw SpoutGL pywebview pyinstaller || exit /b 1
 
 rem --windowed: no console; the app shows the page in its own window (app_window.py), output goes to log.txt
-set COMMON=--noconfirm --onefile --windowed --add-data "index.html;." --add-data "resolume/MoireField.glsl;resolume" --icon icon.ico --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets --hidden-import app_window ^
+set COMMON=--noconfirm --onefile --windowed --add-data "index.html;." --add-data "shaders/MoireField.glsl;shaders" --icon icon.ico --hidden-import live_output --hidden-import app_state --hidden-import osc_control --hidden-import updater --hidden-import blend --hidden-import presets --hidden-import app_window ^
  --collect-all SpoutGL --collect-all glfw --collect-all webview --collect-all glcontext --collect-all moderngl ^
  --exclude-module tkinter --exclude-module matplotlib --exclude-module scipy --exclude-module pandas
 

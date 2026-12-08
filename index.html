@@ -701,7 +701,7 @@ function draw() {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const [A, B] = layers;
     if (A) {
-      // The patterns are drawn on the GPU (resolume/MoireField.glsl, as the live output and the
+      // The patterns are drawn on the GPU (shaders/MoireField.glsl, as the live output and the
       // Resolume plugins do), so every change shows on the next frame.
       const s = previewScale(), kinds = Object.keys(PATTERNS);
       const hasB = B && B.on !== false;

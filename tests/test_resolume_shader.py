@@ -53,8 +53,8 @@ KINDS = list(moire_studio.PATTERNS)
 def plugin_shader(frag):
     """The shader source CMake embeds: the shared fields, then the plugin's own .frag."""
     parts = []
-    for name in ("MoireField.glsl", frag):
-        with open(os.path.join(ROOT, "resolume", name), encoding="utf-8") as f:
+    for path in (("shaders", "MoireField.glsl"), ("resolume", frag)):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
             parts.append(f.read())
     return "\n".join(parts)
 

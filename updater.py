@@ -1,7 +1,9 @@
 """Update checks and Windows self-update for Magic Moire Studio.
 
 Update source (settings "update_source"):
-  github:owner/repo   latest GitHub release. Asset names:
+  github:owner/repo   the newest GitHub release tagged v<digit> that isn't a draft or a
+                      prerelease (newest_release). Other tags, such as MagicLumenSynth's
+                      magiclumensynth-v*, belong to other products in the repo. Asset names:
                         MagicMoireStudio.exe, MagicMoireStudio_with_ffmpeg.exe,
                         a .zip containing "mac" (and "arm64" / "x86_64" if both exist)
                       Checksums come from GitHub's asset digests, or a SHA256SUMS.txt asset.
@@ -68,6 +70,21 @@ def _pick_github_asset(assets, var):
     return None
 
 
+# Magic Moire Studio's own tags: v1.6.0, not magiclumensynth-v0.1.0.
+TAG = re.compile(r"^v\d")
+
+
+def newest_release(releases):
+    """The newest Magic Moire Studio release in GitHub's release list, or None.
+
+    What GitHub's "latest release" was while the repo held one product: published, not a
+    prerelease. The repo now also holds MagicLumenSynth, so its tag must be one of ours.
+    """
+    ours = [r for r in releases if TAG.match(r.get("tag_name") or "")
+            and not r.get("draft") and not r.get("prerelease")]
+    return max(ours, key=lambda r: _ver(r["tag_name"]), default=None)
+
+
 def check(source, current, var, user_agent):
     """Returns a dict describing the newest release (never raises)."""
     out = {"current": current, "available": False, "version": None, "notes": "", "page": None,
@@ -78,7 +95,10 @@ def check(source, current, var, user_agent):
     try:
         if source.startswith("github:"):
             repo = source.split(":", 1)[1].strip().strip("/")
-            rel = json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest", user_agent))
+            rel = newest_release(json.loads(_get(f"https://api.github.com/repos/{repo}/releases?per_page=100",
+                                                 user_agent)))
+            if rel is None:
+                raise RuntimeError(f"no Magic Moire Studio release in {repo}")
             out.update(version=rel.get("tag_name", "").lstrip("vV"), notes=rel.get("body") or "",
                        page=rel.get("html_url"))
             asset = _pick_github_asset(rel.get("assets", []), var)

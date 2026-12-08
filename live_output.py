@@ -5,7 +5,7 @@ macOS:   Syphon (syphon-python) - frame read back from the GPU and published
                                   through a Syphon Metal server.
 
 The GPU draws the two pattern layers procedurally every frame (blend.py, with
-resolume/MoireField.glsl: the same patterns as the MOV renderer and the Resolume
+shaders/MoireField.glsl: the same patterns as the MOV renderer and the Resolume
 plugins), so any change shows on the next frame.
 """
 import math

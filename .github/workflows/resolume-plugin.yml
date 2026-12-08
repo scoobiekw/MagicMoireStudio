@@ -1,6 +1,7 @@
 # Builds the Resolume (FFGL) plugins, "Moire Pattern" and "Moire Synth", for Windows and macOS.
-#   On every push that touches resolume/: build them, keep them as workflow artifacts.
-#   When a release is published (or run by hand with a tag): also attach them to it:
+#   On every push that touches resolume/ or shaders/: build them, keep them as workflow artifacts.
+#   When a Magic Moire Studio release (tag v*) is published, or run by hand with a tag: also
+#   attach them to it (other products' releases in this repo, e.g. magiclumensynth-v*, are skipped):
 #     MoirePattern.dll, MoireSynth.dll                     Windows
 #     MoirePattern-FFGL-osx-universal.zip, MoireSynth-...  macOS bundles, Apple Silicon + Intel
 # The Mac zips avoid "mac" in their names: the app's updater picks any .zip with "mac" in it.
@@ -8,7 +9,7 @@ name: Resolume plugin
 
 on:
   push:
-    paths: ["resolume/**", ".github/workflows/resolume-plugin.yml"]
+    paths: ["resolume/**", "shaders/**", ".github/workflows/resolume-plugin.yml"]
   release:
     types: [published]
   workflow_dispatch:
@@ -22,6 +23,8 @@ permissions:
 
 jobs:
   build:
+    # Releases: Magic Moire Studio's (v*) only.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     strategy:
       fail-fast: false
       matrix:
