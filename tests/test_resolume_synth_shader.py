@@ -1,4 +1,4 @@
-"""Moire Synth shader seam: resolume/MoireSynth.frag (after MoireField.glsl), compiled and
+"""Moire Synth shader seam: resolume/MoireSynth.frag (after shaders/MoireField.glsl), compiled and
 drawn on the GPU. Each carrier on its own must match the app's renderer; the mixes must
 follow their definitions and the physics of moire.
 

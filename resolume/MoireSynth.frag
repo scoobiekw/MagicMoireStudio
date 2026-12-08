@@ -2,7 +2,7 @@
 // Resolume (FFGL) source.
 //
 // Unlike two Moire Pattern clips blended by Resolume, A and B meet here as phase
-// fields (MoireField.glsl, which CMake puts in front of this file), so the mix can
+// fields (shaders/MoireField.glsl, which CMake puts in front of this file), so the mix can
 // do what layer blending can't: draw only the beat between them (Moire), let B shift
 // A's lines (Phase shift) or bend A's space (Warp), and colour by the interference.
 //

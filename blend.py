@@ -7,9 +7,10 @@ The same maths runs in three places so they always agree:
 
 The patterns themselves are drawn twice, and the two must agree:
   * NumPy, moire_studio.render_pattern(): MOV / PNG renders.
-  * GLSL, resolume/MoireField.glsl: drawn procedurally on the GPU by the browser
-    preview and the live output (this shader includes it), and by both Resolume
-    plugins. One file, so the app and the plugins stay in sync. Its blendLayers() is
+  * GLSL, shaders/MoireField.glsl: drawn procedurally on the GPU by the browser
+    preview and the live output (this shader includes it), by both Resolume
+    plugins, and by the coming host, MagicLumenSynth (lumensynth/), another renderer
+    that must agree. One file, so the app, the plugins and the host stay in sync. Its blendLayers() is
     this blending too, used here and by the Moire Pattern effect.
 A pattern change goes in both. tests/test_resolume_shader.py compares them, and
 tests/test_blend_shader.py checks this shader against blend_np(). Moire Synth's mixes,
@@ -183,7 +184,7 @@ def mode_name(v):
 
 
 # ------------------------------------------------------------------- GLSL ---
-FIELD_GLSL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resolume", "MoireField.glsl")
+FIELD_GLSL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shaders", "MoireField.glsl")
 
 _BODY = """
 uniform int kindA;       // index into moire_studio.PATTERNS

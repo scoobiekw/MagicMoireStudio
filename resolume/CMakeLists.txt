@@ -22,13 +22,15 @@ FetchContent_Declare(ffgl
 FetchContent_MakeAvailable(ffgl)
 set(FFGL ${ffgl_SOURCE_DIR})
 
-# One plugin per module: MoireField.glsl + <name>.frag embedded as a C++ string
-# (k<name>Frag in <name>Frag.h, re-made when either changes), <name>.cpp, the FFGL SDK.
+# One plugin per module: ../shaders/MoireField.glsl (shared with the app) + <name>.frag
+# embedded as a C++ string (k<name>Frag in <name>Frag.h, re-made when either changes),
+# <name>.cpp, the FFGL SDK.
+set(FIELD_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/../shaders/MoireField.glsl)
 function(moire_plugin name bundle_id)
-    foreach(f MoireField.glsl ${name}.frag)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${f})
+    foreach(f ${FIELD_GLSL} ${CMAKE_CURRENT_SOURCE_DIR}/${name}.frag)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${f})
     endforeach()
-    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/MoireField.glsl FIELD)
+    file(READ ${FIELD_GLSL} FIELD)
     file(READ ${CMAKE_CURRENT_SOURCE_DIR}/${name}.frag FRAG)
     # two adjacent literals: MSVC caps each one at 16 KB
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/${name}Frag.h

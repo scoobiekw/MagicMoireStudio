@@ -1,5 +1,5 @@
 // "Moire Synth": two Magic Moire Studio patterns (carriers A and B) interfering in one
-// Resolume (FFGL 2) source. The drawing is in MoireField.glsl + MoireSynth.frag (embedded
+// Resolume (FFGL 2) source. The drawing is in shaders/MoireField.glsl + MoireSynth.frag (embedded
 // at build time as kMoireSynthFrag); this file declares the parameters and decides what
 // is on screen each frame, so that no live change ever makes the picture jump:
 //  * rates (Spin, Drift, Colour drift) glide to a new speed and are added up into positions;

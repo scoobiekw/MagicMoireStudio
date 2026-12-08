@@ -4,7 +4,7 @@
 // stays sharp at any composition size, over the clip's picture: the picture is the app's
 // layer A and the pattern its layer B, blended by the app's modes (blendLayers). Stack two
 // on one clip and you have the app's two layers. The patterns and blending live in
-// MoireField.glsl, which CMake puts in front of this file; the FFGL quickstart prepends its
+// shaders/MoireField.glsl, which CMake puts in front of this file; the FFGL quickstart prepends its
 // header before that: #version 410 core, out vec4 fragColor, uniform vec2 resolution,
 // in vec2 i_uv, uniform sampler2D inputTexture, and one uniform per parameter: Pattern,
 // Spacing, Weight, Count, Spin, Angle, OffsetX, OffsetY, Color (vec3), Blend, Zoom, Curl,

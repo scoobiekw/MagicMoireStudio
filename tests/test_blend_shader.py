@@ -1,5 +1,5 @@
 """Blend shader seam: the GPU shader the browser preview and the live (Spout/Syphon)
-output draw with (blend.fragment_shader, patterns from resolume/MoireField.glsl) must
+output draw with (blend.fragment_shader, patterns from shaders/MoireField.glsl) must
 match the frames the app renders to MOV / PNG (moire_studio.render_frame).
 
 Needs an OpenGL 3.3 context (moderngl), so it skips on machines without a GPU (CI)."""
