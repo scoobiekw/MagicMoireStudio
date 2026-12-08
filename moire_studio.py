@@ -14,6 +14,7 @@ import json
 import math
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -462,6 +463,15 @@ except Exception as e:  # missing SpoutGL / syphon / OpenGL packages
 server_ref = {}
 
 
+class Server(ThreadingHTTPServer):
+    """Binds without looking up the computer's name, as HTTPServer does (socket.getfqdn): where
+    the lookup gets no answer (GitHub's macOS runners) that held start-up past 15 s."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def start_render(params):
     """Start a MOV render in the background. Returns an error string or None."""
     with job_lock:
@@ -746,7 +756,7 @@ if __name__ == "__main__":
     for port in range(PORT, PORT + 20):  # skip ports in use (e.g. a second copy)
         try:
             # every interface, so other devices can reach the page once remote_control is on
-            srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            srv = Server(("0.0.0.0", port), Handler)
             break
         except OSError:
             continue
