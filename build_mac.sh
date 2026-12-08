@@ -11,13 +11,13 @@
 #   SKIP_GL_CHECK=1 ./build_mac.sh         skip the OpenGL / Syphon check (CI machines
 #                                          have no GPU; the app is built the same)
 #
-# Needs Python 3.10+ (python.org installer or Homebrew) and macOS 12+.
+# Needs Python 3.12+ (python.org installer or Homebrew) and macOS 12+.
 # Builds for the Mac you run it on (Apple Silicon or Intel).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 PY=${PYTHON:-python3}
-"$PY" -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ needed"'
+"$PY" -c 'import sys; assert sys.version_info >= (3, 12), "Python 3.12+ needed"'
 
 echo "==> Setting up build environment (.venv-mac)"
 "$PY" -m venv .venv-mac
