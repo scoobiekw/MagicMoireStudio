@@ -9,11 +9,14 @@ The patterns themselves are drawn twice, and the two must agree:
   * NumPy, moire_studio.render_pattern(): MOV / PNG renders.
   * GLSL, shaders/MoireField.glsl: drawn procedurally on the GPU by the browser
     preview and the live output (this shader includes it), by both Resolume
-    plugins, and by the coming host, MagicLumenSynth (lumensynth/), another renderer
-    that must agree. One file, so the app, the plugins and the host stay in sync. Its blendLayers() is
-    this blending too, used here and by the Moire Pattern effect.
-A pattern change goes in both. tests/test_resolume_shader.py compares them, and
-tests/test_blend_shader.py checks this shader against blend_np(). Moire Synth's mixes,
+    plugins, and by the host, MagicLumenSynth, whose Pattern module
+    (lumensynth/modules/pattern/) includes it unchanged and must agree too. One file, so
+    the app, the plugins and the host stay in sync. Its blendLayers() is this blending
+    too, used here and by the Moire Pattern effect.
+A pattern change goes in both. tests/test_resolume_shader.py compares them,
+tests/test_blend_shader.py checks this shader against blend_np(), and
+tests/test_lumensynth_host.py checks the host's Pattern against the app's frames
+(sized by the canvas's long side rather than in px). Moire Synth's mixes,
 styles, palettes and rates are its own, not the app's.
 
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use

@@ -14,8 +14,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("MOIRE_CONFIG_DIR", tempfile.mkdtemp())   # importing the app reads settings
 
-moderngl = pytest.importorskip("moderngl")
+pytest.importorskip("moderngl")
 import moire_studio  # noqa: E402
+from gl_context import standalone_context  # noqa: E402
 
 # What the FFGL quickstart prepends for an effect: the version, output, default uniforms,
 # the clip's picture and one uniform per parameter.
@@ -61,10 +62,7 @@ def plugin_shader(frag):
 
 @pytest.fixture(scope="module")
 def gpu():
-    try:
-        ctx = moderngl.create_standalone_context(require=410)
-    except Exception as e:
-        pytest.skip(f"no OpenGL 4.1 context: {e}")
+    ctx = standalone_context(410)
     prog = ctx.program(vertex_shader=VERTEX, fragment_shader=HEADER + plugin_shader("MoirePattern.frag"))
     vao = ctx.vertex_array(prog, [])
     ctx.texture((1, 1), 4, bytes(4)).use(0)          # a transparent clip: the pattern alone
