@@ -47,7 +47,7 @@ def _github(monkeypatch, releases):
 
 
 def test_github_picks_newest_full_release_of_ours(monkeypatch):
-    # The repo also holds MagicLumenSynth: its releases, prerelease or not, and our own
+    # MagicLumenSynth's old releases are here too (scoobiekw/MagicLumenSynth now): its releases, prerelease or not, and our own
     # candidates and drafts are never offered; v1.6.0 is.
     asked = _github(monkeypatch, [
         _release("magiclumensynth-v0.2.0", prerelease=True),

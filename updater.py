@@ -3,7 +3,7 @@
 Update source (settings "update_source"):
   github:owner/repo   the newest GitHub release tagged v<digit> that isn't a draft or a
                       prerelease (newest_release). Other tags, such as MagicLumenSynth's
-                      magiclumensynth-v*, belong to other products in the repo. Asset names:
+                      magiclumensynth-v* (from when this repo also held it), are not ours. Asset names:
                         MagicMoireStudio.exe, MagicMoireStudio_with_ffmpeg.exe,
                         a .zip containing "mac" (and "arm64" / "x86_64" if both exist)
                       Checksums come from GitHub's asset digests, or a SHA256SUMS.txt asset.
@@ -78,7 +78,7 @@ def newest_release(releases):
     """The newest Magic Moire Studio release in GitHub's release list, or None.
 
     What GitHub's "latest release" was while the repo held one product: published, not a
-    prerelease. The repo now also holds MagicLumenSynth, so its tag must be one of ours.
+    prerelease. MagicLumenSynth's releases up to 0.1.7 are here too, so its tag must be one of ours.
     """
     ours = [r for r in releases if TAG.match(r.get("tag_name") or "")
             and not r.get("draft") and not r.get("prerelease")]

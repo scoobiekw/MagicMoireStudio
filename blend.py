@@ -8,18 +8,18 @@ The same maths runs in three places so they always agree:
 The patterns themselves are drawn twice, and the two must agree:
   * NumPy, moire_studio.render_pattern(): MOV / PNG renders.
   * GLSL, shaders/MoireField.glsl: drawn procedurally on the GPU by the browser
-    preview and the live output (this shader includes it), by both Resolume
-    plugins, and by the host, MagicLumenSynth, whose Pattern module
-    (lumensynth/modules/pattern/) includes it unchanged and must agree too. One file, so
-    the app, the plugins and the host stay in sync. Its blendLayers() is this blending
-    too, used here, by the Moire Pattern effect and by the host's Mixer
-    (lumensynth/modules/mixer/; tests/test_lumensynth_mixer.py checks it against blend_np()),
-    whose crossfade in intersect alone shows A and B by themselves at its ends.
-A pattern change goes in both. tests/test_resolume_shader.py compares them,
-tests/test_blend_shader.py checks this shader against blend_np(), and
-tests/test_lumensynth_host.py checks the host's Pattern against the app's frames
-(sized by the canvas's long side rather than in px). Moire Synth's mixes,
+    preview and the live output (this shader includes it), and by both Resolume
+    plugins. One file, so the app and the plugins stay in sync. Its blendLayers() is
+    this blending too, used here and by the Moire Pattern effect.
+A pattern change goes in both. tests/test_resolume_shader.py compares them, and
+tests/test_blend_shader.py checks this shader against blend_np(). Moire Synth's mixes,
 styles, palettes and rates are its own, not the app's.
+
+MagicLumenSynth (scoobiekw/MagicLumenSynth) uses this repo as a git submodule: its Pattern
+module includes MoireField.glsl unchanged and its Mixer uses blendLayers(), and its tests
+check them against moire_studio.py and blend_np(). It takes a change here when it moves the
+submodule to a newer commit, so keep MoireField.glsl's functions and uniforms stable, or say
+in the change what MagicLumenSynth has to follow.
 
 Layer A is the backdrop and layer B is drawn on top. For the colour modes we use
 the W3C compositing model: the blend function B(Cb, Cs) is mixed in where the

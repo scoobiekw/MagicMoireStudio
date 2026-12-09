@@ -4,8 +4,8 @@
 # The names matter: the in-app updater looks for a .zip with "mac" and the
 # Mac's architecture in its name.
 #
-# Runs when a Magic Moire Studio release (tag v*) is published; other products' releases
-# in this repo (e.g. magiclumensynth-v*) are skipped. To add the Mac zips to an existing release,
+# Runs when a Magic Moire Studio release (tag v*) is published; other tags (magiclumensynth-v*,
+# from when this repo also held MagicLumenSynth) are skipped. To add the Mac zips to an existing release,
 # run it by hand: Actions -> Mac release builds -> Run workflow, and give the tag.
 name: Mac release builds
 
