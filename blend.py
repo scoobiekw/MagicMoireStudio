@@ -12,7 +12,9 @@ The patterns themselves are drawn twice, and the two must agree:
     plugins, and by the host, MagicLumenSynth, whose Pattern module
     (lumensynth/modules/pattern/) includes it unchanged and must agree too. One file, so
     the app, the plugins and the host stay in sync. Its blendLayers() is this blending
-    too, used here and by the Moire Pattern effect.
+    too, used here, by the Moire Pattern effect and by the host's Mixer
+    (lumensynth/modules/mixer/; tests/test_lumensynth_mixer.py checks it against blend_np()),
+    whose crossfade in intersect alone shows A and B by themselves at its ends.
 A pattern change goes in both. tests/test_resolume_shader.py compares them,
 tests/test_blend_shader.py checks this shader against blend_np(), and
 tests/test_lumensynth_host.py checks the host's Pattern against the app's frames
