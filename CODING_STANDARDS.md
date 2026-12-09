@@ -17,3 +17,7 @@ Tests drive the public seams: the real HTTP server (`tests/test_api.py`), `OscCo
 ## Old saved data keeps loading
 
 Presets, exported preset files and OSC addresses outlive releases. A renamed or split setting still accepts its old form (e.g. `size` sets a square `width` x `height`), and TouchOSC layouts built for an older version keep working.
+
+## Issue references name their repo
+
+MagicLumenSynth moved to scoobiekw/MagicLumenSynth on 2026-12-08 and its issues were renumbered there. In code comments, docs and commit messages, a bare `#N` means an issue or PR in this repo; one in the other repo is written `scoobiekw/MagicLumenSynth#N`.
