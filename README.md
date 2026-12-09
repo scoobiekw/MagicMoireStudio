@@ -626,6 +626,15 @@ names, because that's how the updater finds them.
 
 ## Licences
 
+Magic Moire Studio is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, either version 3 of
+the License, or (at your option) any later version. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full text.
+
+Copyright (C) 2026 scoobiekw. The Resolume plugins in `resolume/` are under the same licence; they
+build against Resolume's FFGL SDK (BSD-3-Clause).
+
 `MagicMoireStudio_with_ffmpeg.exe` includes an **FFmpeg** build from
 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), which is licensed under the **GPL v3**.
 FFmpeg's source code is at [ffmpeg.org](https://ffmpeg.org/download.html#get-sources).
