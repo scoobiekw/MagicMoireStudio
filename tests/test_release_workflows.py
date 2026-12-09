@@ -1,7 +1,7 @@
 """Which release workflows build on which product's release (#60).
 
-The repo releases two products: Magic Moire Studio (tags v*) and MagicLumenSynth (tags
-magiclumensynth-v*). Publishing one product's release must not build or attach the other's files.
+Magic Moire Studio's releases are tagged v*. The repo also has MagicLumenSynth's old releases
+(magiclumensynth-v*, before it moved to scoobiekw/MagicLumenSynth): a release tagged so builds nothing.
 Each workflow is read as GitHub does: its `on:` triggers, then each job's `if:` evaluated against
 the release event (the expressions here use only ==, !=, ||, && and startsWith).
 """
@@ -46,7 +46,6 @@ def _jobs_on_release(name, tag):
 
 
 MMS = ["mac-release.yml", "resolume-plugin.yml"]
-HOST = ["host-release.yml"]
 
 
 @pytest.mark.parametrize("name", MMS)
@@ -56,14 +55,8 @@ def test_magic_moire_studio_workflows_build_its_releases_only(name):
     assert _jobs_on_release(name, "magiclumensynth-v0.1.0") == []
 
 
-@pytest.mark.parametrize("name", HOST)
-def test_host_workflow_builds_magiclumensynth_releases_only(name):
-    assert _jobs_on_release(name, "magiclumensynth-v0.1.0")
-    assert _jobs_on_release(name, "v1.6.0") == []
-
-
-def test_every_release_workflow_is_claimed_by_one_product():
-    """A new workflow that builds on releases has to say whose releases (and be tested here)."""
+def test_every_release_workflow_is_tested_here():
+    """A new workflow that builds on releases has to be tested here."""
     on_release = sorted(n for n in os.listdir(WORKFLOWS) if n.endswith(".yml")
                         and "release" in (_load(n)["on"] or {}))
-    assert on_release == sorted(MMS + HOST)
+    assert on_release == sorted(MMS)

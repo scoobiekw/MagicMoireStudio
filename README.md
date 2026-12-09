@@ -497,39 +497,6 @@ network.
 **Catching up.** A device gets every value the first time it sends OSC to the app, when the
 feedback settings change, and whenever it sends `/moire/sync`.
 
-### MagicLumenSynth's TouchOSC layout
-
-MagicLumenSynth ships a TouchOSC layout, `MagicLumenSynth.tosc`, for its starter rig (what a
-new patch is). One landscape page has:
-
-- **Router A** and **Router B**: Program and Preview buttons for inputs 1 and 2 (the rig's
-  Looks), **Take**, and Quantize (Now, Beat, Bar).
-- **Mixer**: the A–B crossfade, **Auto** with its length in beats, and the blend Mode.
-- **Clock**: **Tap** (tap tempo) and the clock source (Pulse, Resolume, rtpMIDI, USB MIDI): the
-  one picked leads the master clock when it is there. Tap tempo always comes last, so it isn't one
-  to pick.
-
-Buttons and faders follow MagicLumenSynth through OSC feedback, so a Take made on the page, a
-quantized cut landing or an Auto fading shows on the tablet too.
-
-**Getting the layout.** While MagicLumenSynth runs, open
-`http://127.0.0.1:8775/touchosc/MagicLumenSynth.tosc` in a browser on the same computer to
-download it (if 8775 was taken, the app uses the next free port: see the address it prints). In
-a checkout it is `lumensynth/touchosc/MagicLumenSynth.tosc`. Open it in TouchOSC on the computer
-and send it to the tablet with TouchOSC's editor sync, or copy the file to the tablet.
-
-**Ports.** In TouchOSC, under **Connections → OSC**, set connection 1 to **UDP**, Host = the IP
-address of the computer running MagicLumenSynth, Send Port = **9010**, Receive Port = **9011**.
-MagicLumenSynth sends feedback to whichever device last sent it OSC, and a device gets every value
-the first time it does, so press anything once (or send `/lumensynth/sync`) and the layout
-catches up.
-
-The rows of choices (Router inputs, Quantize, Mode, Auto's length, the clock source) are
-radios driven by a short Lua script: their tag holds the address and the choice for each step.
-`python tools/touchosc_layout.py` rebuilds the file from the rig's modules;
-`tests/test_lumensynth_touchosc.py` checks that every control addresses something the rig
-answers and follows its feedback.
-
 ---
 
 ## Updates
@@ -628,27 +595,6 @@ plugins. The script waits for both and checks all eight files are there. To add 
 older release, run that workflow from the Actions tab and give it the tag. Keep these file
 names, because that's how the updater finds them.
 
-**Releasing MagicLumenSynth**, the second product in this repo, works the same way with
-`-Product MagicLumenSynth`:
-
-```powershell
-powershell -File release.ps1 -Product MagicLumenSynth -Version 0.1.0 -Notes notes.md -MacOS unchecked -DryRun
-powershell -File release.ps1 -Product MagicLumenSynth -Version 0.1.0 -Notes notes.md -MacOS checked
-```
-
-It sets `APP_VERSION` in `lumensynth/version.py`, builds `MagicLumenSynth.exe` with
-`build_lumensynth.bat`, self-tests it (the window opens, its menu bar is there and the host draws) and publishes
-it tagged `magiclumensynth-vX.Y.Z`, always as a **prerelease** (until Magic Moire Studio retires),
-so Magic Moire Studio copies never see it as an update. The notes get a macOS line: `-MacOS
-checked` ("checked by a Mac tester") or `-MacOS unchecked` ("not yet checked on a Mac"); without
-one the script asks, and refuses to go on without an answer. Publishing starts the
-**MagicLumenSynth release builds** workflow (`.github/workflows/host-release.yml`), which attaches
-`MagicLumenSynth-mac-arm64.zip` and `MagicLumenSynth-mac-x86_64.zip`; the script waits for it and
-checks all three files are there. Magic Moire Studio's workflows skip `magiclumensynth-v*`
-releases and the host's skips `v*` ones (`tests/test_release_workflows.py`). MagicLumenSynth's
-updater (`lumensynth/updater.py`) looks only at `magiclumensynth-v*` releases, prereleases
-included. Both builds carry `THIRD_PARTY_NOTICES.md`.
-
 ### Files
 
 | File | What it is |
@@ -656,7 +602,7 @@ included. Both builds carry `THIRD_PARTY_NOTICES.md`.
 | `moire_studio.py` | Server, pattern engine, MOV renderer |
 | `app_state.py` | Shared state, defaults, settings, version number |
 | `app_window.py` | The app's own window (pywebview), or the browser if there's none; `--self-test` |
-| `release.ps1` | Releases a version of Magic Moire Studio or MagicLumenSynth: CI, build, self-test, publish (see Releasing) |
+| `release.ps1` | Releases a version: CI, build, self-test, publish (see Releasing) |
 | `tools/window_shot.ps1` | Screenshots one window (the app's) by its own pixels |
 | `live_output.py` | GPU live renderer with Spout and Syphon output |
 | `blend.py` | Colour blend modes, shared by the preview, live output and renders |
@@ -669,12 +615,8 @@ included. Both builds carry `THIRD_PARTY_NOTICES.md`.
 | `make_moire.py` | Stand-alone generator for still PNG pattern sets |
 | `build_windows.bat` / `build_mac.sh` | Build scripts |
 | `.github/workflows/mac-release.yml` | Builds the Mac apps for each release (`v*` tags) on GitHub |
-| `build_lumensynth.bat` / `build_lumensynth_mac.sh` / `lumensynth_app.py` | MagicLumenSynth's build scripts and their entry point |
-| `.github/workflows/host-release.yml` | Builds MagicLumenSynth for each of its releases (`magiclumensynth-v*` tags) on GitHub |
-| `lumensynth/touchosc/MagicLumenSynth.tosc` / `tools/touchosc_layout.py` | MagicLumenSynth's TouchOSC layout for the starter rig, and the script that writes it |
-| `THIRD_PARTY_NOTICES.md` | The licences of the libraries MagicLumenSynth's builds bundle |
 | `.github/workflows/tests.yml` | Runs `ruff` and `pytest` on every push |
-| `shaders/MoireField.glsl` | The patterns and blending on the GPU, shared by the preview, live output and Resolume plugins |
+| `shaders/MoireField.glsl` | The patterns and blending on the GPU, shared by the preview, live output and Resolume plugins, and by MagicLumenSynth ([scoobiekw/MagicLumenSynth](https://github.com/scoobiekw/MagicLumenSynth), through a git submodule) |
 | `resolume/` | The Resolume (FFGL) plugins, Moire Pattern and Moire Synth: shaders, C++ and CMake build ([README](resolume/README.md)) |
 | `.github/workflows/resolume-plugin.yml` | Builds the plugins for Windows and macOS, and attaches them to releases (`v*` tags) |
 | `dev_server.py` | Runs this checkout on port 8795 with throwaway settings, for development |
