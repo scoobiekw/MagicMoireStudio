@@ -1,5 +1,10 @@
 # Magic Moire Studio
 
+> **No longer maintained (2026-12-16).** Magic Moire Studio has been folded into
+> [MagicLumenSynth](https://github.com/scoobiekw/MagicLumenSynth), which carries its patterns,
+> blending, shader and Resolume plugin source and is where work continues. This repository is
+> archived and kept for reference.
+
 **Magic Moire Studio** layers two line patterns, spins them against each other and lets you
 watch the moiré that appears. Each layer has its own colour, and the layers can be combined
 with Alpha, Add, Difference or Difference inverted blending. You can then:
